@@ -60,7 +60,9 @@ test("会话按序发送事件，区分模型流和轮次，追问补充只保�
   assert.equal(JSON.stringify(requests[2].messages).match(/培训/g)?.length, 1)
   await session.dispatch({ type: "clear" })
   await session.dispatch({ type: "chat", content: "你好" }, (e): void => { assert.notEqual(e.sessionId, events[0].sessionId) })
-  assert.equal(requests[3].messages.length, 1)
+  assert.equal(requests[3].messages.length, 2)
+  assert.match(String(requests[3].messages[0].content), /^<system-reminder>/)
+  assert.deepEqual(requests[3].messages[1], { role: "user", content: "你好" })
 })
 
 test("等待授权时拒绝并发操作，中止后不能复用授权，只有新确认能删除", async (t): Promise<void> => {

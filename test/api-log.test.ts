@@ -77,7 +77,7 @@ test("每次调用先写请求，随后写响应和用量，最后写本轮及�
     }
     assert.partialDeepStrictEqual(rows[0], {
       stage: "agent_loop", model: "gpt-6-sol", stream: false,
-      body: { system: agentInput().system, messages: [{ role: "user", content: systemReminder() + "\n\n你好，邮箱 [已脱敏]" }], tools: [{ name: "query_schedules" }, { name: "plan_and_execute" }] }
+      body: { system: agentInput().system, messages: [{ role: "user", content: systemReminder() }, { role: "user", content: "你好，邮箱 [已脱敏]" }], tools: [{ name: "query_schedules" }, { name: "plan_and_execute" }] }
     })
     assert.partialDeepStrictEqual(rows[1], { body: { content: [{ text: "你好" }], usage } })
     assert.partialDeepStrictEqual(rows[2], { usage: { totalTokens: 20, totalInputTokens: 19, complete: true } })

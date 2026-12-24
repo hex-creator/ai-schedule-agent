@@ -160,7 +160,7 @@ test("模拟用户通过工具取消并清空暂存，普通文字追问也可�
 test("调用删除工具且裁判调用失败时，同时展示硬性失败和运行异常", async (t): Promise<void> => {
   const { settings, jobs } = plan(["--case", "schedule-006"])
   mock(t, (req): Response => {
-    if (req.stream) return req.messages.length === 1 ? stream("delete_schedule", { id: 1 }) : stream("未找到日程。")
+    if (req.stream) return req.messages.length === 2 ? stream("delete_schedule", { id: 1 }) : stream("未找到日程。")
     return req.system.includes("独立评审员") ? structured({}) : structured({ action: "finish", text: "" })
   })
   const budget = new RequestBudget(6)

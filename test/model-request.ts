@@ -72,11 +72,13 @@ export function parseTurnRequest(source: unknown): ModelRequest {
     assert.doesNotMatch(JSON.stringify(request.messages), /<system-reminder>/)
     return request
   }
-  const question = request.messages.findLast((message): boolean =>
+  const index = request.messages.findLastIndex((message): boolean =>
     message.role === "user" && typeof message.content === "string")
-  assert.ok(question && typeof question.content === "string")
-  assert.match(question.content, /^<system-reminder>\n/)
-  question.content = question.content.replace(/^<system-reminder>[\s\S]*?<\/system-reminder>\n\n/, "")
+  assert.ok(index > 0)
+  const [reminder] = request.messages.splice(index - 1, 1)
+  assert.equal(reminder.role, "user")
+  assert.ok(typeof reminder.content === "string")
+  assert.match(reminder.content, /^<system-reminder>\n[\s\S]*\n<\/system-reminder>$/)
   assert.doesNotMatch(JSON.stringify(request.messages), /<system-reminder>/)
   return request
 }

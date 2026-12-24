@@ -186,8 +186,8 @@ export class MainContext extends HistoryContext {
     this.question = { role: "user", content: messages[messages.length - 1].content }
   }
 
-  userMessage(content: string): Message {
-    return { role: "user", content: this.reminder + "\n\n" + content }
+  userMessages(content: string): Message[] {
+    return [{ role: "user", content: this.reminder }, { role: "user", content }]
   }
 
   reportRetainedUsage(prompt: Prompt, answer?: string): void {

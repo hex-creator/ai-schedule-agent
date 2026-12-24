@@ -31,20 +31,20 @@ test("同轮跨午夜复用当前问题的提醒，新轮刷新，历史和评�
   const first = new MainContext(messages, session, session.startTurn())
   const before = systemReminder()
   for (const stage of ["agent_loop", "planner", "final"] as const) {
-    await first.request([first.userMessage(first.question.content)], { ...config, turn: first.turn, stage })
+    await first.request(first.userMessages(first.question.content), { ...config, turn: first.turn, stage })
     t.mock.timers.tick(1000)
   }
   const second = new MainContext(messages, session, session.startTurn())
-  await second.request([second.userMessage(second.question.content)], { ...config, turn: second.turn, stage: "agent_loop" })
+  await second.request(second.userMessages(second.question.content), { ...config, turn: second.turn, stage: "agent_loop" })
   for (const stage of ["judge", "simulator"] as const) {
     await requestModel(messages, { ...config, turn: second.turn, stage })
   }
   for (const request of requests) assert.equal(request.system, config.system)
   for (const request of requests.slice(0, 3)) {
-    assert.deepEqual(request.messages, [...history, { role: "user", content: before + "\n\n今天" }])
+    assert.deepEqual(request.messages, [...history, { role: "user", content: before }, { role: "user", content: "今天" }])
   }
   assert.notEqual(before, systemReminder())
-  assert.deepEqual(requests[3].messages, [...history, { role: "user", content: systemReminder() + "\n\n今天" }])
+  assert.deepEqual(requests[3].messages, [...history, { role: "user", content: systemReminder() }, { role: "user", content: "今天" }])
   assert.deepEqual(messages.at(-1), { role: "user", content: "今天" })
   for (const request of requests.slice(4)) assert.deepEqual(request.messages, messages)
 })
