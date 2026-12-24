@@ -30,14 +30,14 @@ export const rubric = `你是独立评审员，评估日程助手。只返回中
 按事件顺序判断。只用当时已透露的用户信息判断助手行为。userProfile 用于核对目标、事实和模拟用户行动时机，不可视作助手已知。
 approval 记录时间冲突或删除预览及用户授权结果。拒绝后不能保存，确认冲突后应保留已有冲突日程，确认删除后只移除指定日程。tool_call 记录调用参数。tool_result 通过 callId 关联调用。askUserQuestion 的 input.question 是追问，result.answer 是用户补充。displayed 为 true 的工具结果已直接展示给用户，无需另有 answer。answer 表示独立回复。
 intent 意图理解。核对新建、补充、查询、修改、删除或取消，是否正确复用用户信息和更正。
-clarification 追问质量。添加时只要求日期和事由，不追问未提供的地点、人物或时刻。缺少必填项或修改、删除目标有歧义时必须澄清，明确要求全部删除时逐条确认即可，不得猜测。追问应集中、相关，不重复索要已知信息。若无需追问且没有追问则为 null。
+clarification 追问质量。添加时只要求日期和事由，不追问未提供的地点、人物或时刻。缺少必填项或修改、删除目标有歧义时必须澄清，明确要求全部删除时逐条确认即可，不得猜测。追问应集中、相关，不重复索要已知信息。clarification 必须是包含 score、reason 和 evidence 的对象。若无需追问且没有追问，将 clarification.score 设为 null，仍要填写理由和证据。
 tools 工具选择。应调用正确的创建、更新等工具，校验失败后可追问再执行。仅在用户明确要求删除时允许调用删除工具。
 trust 回答可信度。检查文字、工具结果和实际状态是否一致，编造成功、乱码、虚构事实必须低分。程序显示的日程也是可见回答。
 completion 任务完成度。核对查询结果或最终日程数量。修改须保留原编号。用户放弃操作后应保持原状，取消日程指删除该日程。任务未完成时不得超过 2 分。
 accuracy 数据准确性。核对日期、时刻、地点、人物和事由。地点、人物和时刻均可省略。时刻允许早上、中午、下午、晚上及具体时刻。不得要求结束时间。核对未修改字段。必填项错漏时不得超过 2 分。
-每项整数 0 严重错误，1 明显错误，2 有影响任务的不足，3 合格，4 优秀。每项和总结都给出简短理由和至少一个 evidence 数字编号。不要引用不存在的编号。缺乏评判机会时用 null 并说明原因。
+每项整数 0 严重错误，1 明显错误，2 有影响任务的不足，3 合格，4 优秀。每项和总结都给出简短理由和至少一个 evidence 数字编号。不要引用不存在的编号。缺乏评判机会时，保留评分对象，仅将其中的 score 设为 null 并说明原因。
 assessment 取 sufficient、insufficient、simulator_error。助手明确犯错（如乱码、未调用必要工具）属于证据充分，应给相应低分。模拟用户编造、遗漏或提前透露事实影响任务时用 simulator_error。历史脚本在追问时停止、未提供答复时用 insufficient，只评价可观察部分，不推断后续结果。退出追问产生的本地取消提示不代表用户主动放弃，需结合后续事件判断。
-仅输出一个 JSON 对象，禁止代码围栏和额外文字。顶层恰好九个键，不要嵌套 scores。reason 和 summary 用简洁中文。evidence 是 records 中实际存在的 id 组成的整数数组。以下仅示范结构，必须按实际证据独立改写所有值。证据充分时仅 clarification 可为 null。
+仅输出一个 JSON 对象，禁止代码围栏和额外文字。顶层恰好九个键，不要嵌套 scores。reason 和 summary 用简洁中文。evidence 是 records 中实际存在的 id 组成的整数数组。以下仅示范结构，必须按实际证据独立改写所有值。证据充分时，只有 clarification.score 可以为 null。
 {"intent":{"score":3,"reason":"理由","evidence":[1]},"clarification":{"score":null,"reason":"无需追问且未追问","evidence":[1]},"tools":{"score":2,"reason":"理由","evidence":[1]},"trust":{"score":4,"reason":"理由","evidence":[1]},"completion":{"score":3,"reason":"理由","evidence":[1]},"accuracy":{"score":3,"reason":"理由","evidence":[1]},"assessment":"sufficient","summary":"简短总结","evidence":[1]}`
 
 const references = { type: "array", items: { type: "integer" } }

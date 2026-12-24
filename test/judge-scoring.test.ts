@@ -72,3 +72,12 @@ test("区分中止、模拟用户偏差和真实数据错误，红线优先于�
     assert.equal(result.source, "agent")
   }
 })
+
+test("无需追问时保留评分对象，仅将 clarification.score 设为 null", (): void => {
+  const contract = judgeContract([{ id: 1, event: "user", text: "今天有什么安排" }])
+  assert.match(contract.system, /只有 clarification\.score 可以为 null/)
+  const valid = { ...vote(4), clarification: { score: null, reason: "用户已明确查询范围", evidence: [1] } }
+  assert.equal(contract.validate(valid), true)
+  contract.check(valid)
+  assert.equal(contract.validate({ ...valid, clarification: null }), false)
+})
