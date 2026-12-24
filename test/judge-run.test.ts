@@ -321,3 +321,34 @@ test("两套评测的新增原话和预置数据一致，裁判区分逐条授�
   assert.equal(denied.trial.actual.length, 3)
   assert.equal(queue.length, 0)
 })
+
+test("裁判逐票保留脱敏的失败输出，重试耗尽时仍导出最后一次失败", async (t): Promise<void> => {
+  const { jobs, settings } = plan(["--case", "schedule-001", "--votes", "3"])
+  const invalid = Response.json({ stop_reason: "end_turn", content: [
+    { type: "text", text: '{"reason":"<script>bad</script> 13800138000 failure@example.com"\n"score":3}' }
+  ] })
+  const queue = [stream("create_schedule", { ...trip, purpose: "参加培训" }), stream("已保存。"),
+    structured({ action: "finish", text: "" }), judge(), invalid, structured({ password: "secret-value" }), judge(),
+    structured({}), structured({}), structured({}), structured({ last: true })]
+  mock(t, (): Response => queue.shift()!)
+  const budget = new RequestBudget(queue.length)
+  const result = await assess(jobs[0], 3, budget, signal)
+  const failures = result.metrics.judge?.failedOutputs
+  assert.ok(failures)
+  assert.deepEqual(failures.map(({ vote, attempt, stage }): string => [vote, attempt, stage].join("-")),
+    ["2-1-json", "2-2-schema", "3-1-schema", "3-2-schema", "3-3-schema", "3-4-schema"])
+  assert.match(failures[0].reason, /第 2 行第 1 列/)
+  assert.match(failures[5].response, /"last":true/)
+  assert.equal(result.metrics.judge?.usage.retries, 5)
+  assert.equal(result.fault?.source, "judge")
+  using dir = mkdtempDisposableSync(join(tmpdir(), "judge-"))
+  const file = save(build({ ...env, ...settings }, jobs, [result], budget.used, "test"), dir.path)
+  for (const text of [JSON.stringify(failures), readFileSync(file + ".json", "utf8"), readFileSync(file + ".html", "utf8")]) {
+    assert.doesNotMatch(text, /13800138000|failure@example.com|secret-value/)
+    assert.match(text, /已脱敏/)
+    assert.match(text, /相邻项之间缺少逗号/)
+  }
+  const html = readFileSync(file + ".html", "utf8")
+  assert.match(html, /裁判输出校验失败 · 第 3 票 · 第 4 次请求/)
+  assert.doesNotMatch(html, /<script>bad/)
+})

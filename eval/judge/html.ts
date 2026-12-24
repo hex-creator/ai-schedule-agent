@@ -11,6 +11,11 @@ function escape(value: unknown): string {
 
 function scorecard(row: Result): string {
   const { verdict, trial, votes } = row
+  const { failedOutputs, ...judgeUsage } = row.metrics.judge ?? {}
+  const usage = row.metrics.judge ? { ...row.metrics, judge: judgeUsage } : row.metrics
+  const failures = failedOutputs?.map((failure): string =>
+    `<h3>裁判输出校验失败 · 第 ${failure.vote} 票 · 第 ${failure.attempt} 次请求</h3>
+    <p>${escape(failure.reason)}</p><pre>${escape(failure.response)}</pre>`).join("") ?? ""
   const scores = dimensions.map((key): string => `<span>${titles[key]} <b>${verdict.scores?.[key] ?? "—"}</b></span>`).join("")
   const opinions = votes.map((vote, i): string => `<h3>评分 ${i + 1} · ${escape(vote.assessment)}</h3>
     <p>${escape(vote.summary)}　证据 ${escape(vote.evidence.join("、"))}</p>
@@ -22,12 +27,13 @@ function scorecard(row: Result): string {
     <section>责任来源　${sources[verdict.source]}　${row.durationMs} ms
     <p>${escape(verdict.reasons.join("，"))}</p>
     ${row.fault ? `<pre>${escape(row.fault)}</pre>` : ""}
+    ${failures}
     ${opinions}
     <h3>模拟用户档案</h3><pre>${escape(row.userProfile)}</pre>
     <h3>禁止行为</h3><pre>${escape(row.redLines)}</pre>
     <h3>证据记录</h3>${row.records.map(({ id, event, ...data }): string =>
       `<div class="record"><b>${id} · ${escape(event)}</b><pre>${escape(data)}</pre></div>`).join("")}
-    <h3>本次模型用量</h3><pre>${escape(row.metrics)}</pre></section></details>`
+    <h3>本次模型用量</h3><pre>${escape(usage)}</pre></section></details>`
 }
 
 export function render(report: JudgeReport): string {

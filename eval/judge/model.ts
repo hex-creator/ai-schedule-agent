@@ -9,7 +9,19 @@ import { withRetries } from "@schedule/agent-core/scheduler"
 import { getModelLimits } from "@schedule/agent-core/token-budget"
 
 export type Role = "judge" | "simulator"
-export type Metrics = { usage: UsageSummary, durationMs: number, retryReasons?: string[] }
+type FailedOutput = {
+  vote: number
+  attempt: number
+  stage: "json" | "schema" | "validation"
+  reason: string
+  response: string
+}
+export type Metrics = {
+  usage: UsageSummary
+  durationMs: number
+  retryReasons?: string[]
+  failedOutputs?: FailedOutput[]
+}
 
 export function connection(role: Role): ModelConnection {
   const prefix = role.toUpperCase()
@@ -57,6 +69,8 @@ export class Evaluator {
   readonly session: LogSession
   private durationMs = 0
   private readonly retryReasons: string[] = []
+  private readonly failedOutputs: FailedOutput[] = []
+  private generation = 0
 
   constructor(role: Role, budget: RequestBudget) {
     this.role = role
@@ -67,10 +81,13 @@ export class Evaluator {
   }
 
   metrics(): Metrics {
-    return { durationMs: this.durationMs, usage: this.session.usage.summary(), retryReasons: [...this.retryReasons] }
+    const metrics: Metrics = { durationMs: this.durationMs, usage: this.session.usage.summary(), retryReasons: [...this.retryReasons] }
+    if (this.failedOutputs.length) metrics.failedOutputs = [...this.failedOutputs]
+    return metrics
   }
 
   async generate<T>(contract: Contract<T>, input: object, signal: AbortSignal): Promise<T> {
+    const vote = ++this.generation
     const turn = this.session.startTurn()
     const content = sanitized(input)
     let feedback = ""
@@ -85,6 +102,11 @@ export class Evaluator {
         throw new EvaluationOutputError("评测角色禁止调用工具。")
       }
       const text = readAnswer(result)
+      const recordFailure = (stage: FailedOutput["stage"], reason: string): void => {
+        if (this.role !== "judge") return
+        const response = redact(text)
+        if (typeof response === "string") this.failedOutputs.push({ vote, attempt: attempt + 1, stage, reason, response })
+      }
       let data: unknown
       const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n\s*```$/i.exec(text)
       const source = fenced?.[1] ?? text
@@ -92,9 +114,11 @@ export class Evaluator {
         data = JSON.parse(source)
       } catch (cause) {
         const reason = this.role === "judge" ? jsonProblem(source) : "评测结果不是有效 JSON。"
+        recordFailure("json", reason)
         feedback = "\n" + (this.role === "judge" ? reason : "") + "请只返回一个有效 JSON 对象。不要使用 Markdown，不要输出额外文字。"
         throw new EvaluationOutputError(reason, { cause })
       }
+      let stage: FailedOutput["stage"] = "schema"
       try {
         if (!contract.validate(data)) {
           const issue = contract.validate.errors?.[0]
@@ -106,9 +130,13 @@ export class Evaluator {
           const detail = typeof missing === "string" ? "缺少字段 " + missing : "字段不符合 " + location
           throw new EvaluationOutputError(detail + "。请严格遵循给定的 JSON Schema。")
         }
+        stage = "validation"
         contract.check(data)
       } catch (cause) {
-        if (cause instanceof EvaluationOutputError) feedback = "\n上次输出校验失败。" + cause.message
+        if (cause instanceof EvaluationOutputError) {
+          recordFailure(stage, cause.message)
+          feedback = "\n上次输出校验失败。" + cause.message
+        }
         throw cause
       }
       return data
