@@ -46,19 +46,19 @@ test("从真实 Agent 入口执行模拟用户追问、查库、三次独立打�
   const { jobs, settings } = plan(["--case", "schedule-003", "--votes", "3"])
   const requests: string[] = []
   const queue = [stream("create_schedule", trip), stream("askUserQuestion", { question: "还缺本次事由，请补充一下。" }),
-    structured({ action: "answer", text: "去参加培训。" }), stream("create_schedule", { ...trip, purpose: "参加培训" }),
+    structured({ action: "answer", text: "去参加培训。" }), stream("create_schedule", { ...trip, purpose: "参加培训" }), stream("已添加日程。"),
     structured({ action: "finish", text: "" }), judge(4), judge(3), judge(2)]
   mock(t, (req): Response => {
     requests.push(JSON.stringify(req.messages))
     return queue.shift() ?? judge()
   })
-  const budget = new RequestBudget(10)
+  const budget = new RequestBudget(11)
   const row = await assess(jobs[0], 3, budget, signal)
   assert.equal(row.verdict.status, "review")
   assert.equal(row.verdict.source, "judge")
   assert.equal(row.trial.actual[0].purpose, "参加培训")
   assert.deepEqual(row.records.map((entry): string => entry.event), [
-    "user", "tool_call", "tool_result", "tool_call", "tool_result", "tool_call", "tool_result", "final_state"
+    "user", "tool_call", "tool_result", "tool_call", "tool_result", "tool_call", "tool_result", "answer", "final_state"
   ])
   for (const index of [1, 3, 5]) {
     assert.ok(row.records[index].callId)
@@ -66,16 +66,16 @@ test("从真实 Agent 入口执行模拟用户追问、查库、三次独立打�
   }
   assert.deepEqual(row.records[3].input, { question: "还缺本次事由，请补充一下。" })
   assert.deepEqual(row.records[4].result, { answer: "去参加培训。" })
-  assert.equal(row.records[6].displayed, true)
-  assert.ok(row.records[6].state)
+  assert.equal(row.records[6].displayed, undefined)
+  assert.ok(row.records[7].state)
   assert.equal(row.records[2].displayed, undefined)
   assert.equal(row.metrics.simulator?.usage.requests, 2)
-  assert.equal(row.metrics.agent?.usage.requests, 3)
+  assert.equal(row.metrics.agent?.usage.requests, 4)
   assert.equal(row.metrics.judge?.usage.requests, 3)
-  assert.equal(budget.used, 8)
+  assert.equal(budget.used, 9)
   assert.doesNotMatch(requests[2], /create_schedule|INVALID_SCHEDULE|revision/)
-  assert.equal(new Set(requests.slice(5)).size, 1)
-  assert.match(requests[5], /去参加培训/)
+  assert.equal(new Set(requests.slice(6)).size, 1)
+  assert.match(requests[6], /去参加培训/)
   using dir = mkdtempDisposableSync(join(tmpdir(), "judge-"))
   const report = build({ ...env, ...settings }, jobs, [row], budget.used, "p")
   const file = save(report, dir.path)
@@ -99,7 +99,7 @@ test("从真实 Agent 入口执行模拟用户追问、查库、三次独立打�
   assert.equal(result.verdict.status, "pass")
   assert.equal(result.metrics.agent, undefined)
   assert.equal(sanitized(result.records), sanitized(row.records))
-  assert.equal(budget.used, 9)
+  assert.equal(budget.used, 10)
   const baseline = prior(file + ".json")
   const after = build({ ...env, ...replay.settings }, replay.jobs, [result], 1, "p", { ...baseline, rubricVersion: "old" })
   assert.match(after.comparison.join(), /重新评分.*0\/1 → 1\/1/)
@@ -135,13 +135,13 @@ test("模拟用户通过工具取消并清空暂存，普通文字追问也可�
   const queue = [stream("create_schedule", { location: "北京" }), stream("askUserQuestion", { question: "日程日期？" }),
     structured({ action: "cancel", text: "取消操作" }), judge(),
     stream("事由？"), structured({ action: "answer", text: "参加培训" }),
-    stream("create_schedule", { ...trip, purpose: "参加培训" }), structured({ action: "finish", text: "" }), judge()]
+    stream("create_schedule", { ...trip, purpose: "参加培训" }), stream("已添加日程。"), structured({ action: "finish", text: "" }), judge()]
   mock(t, (): Response => {
     const next = queue.shift()
     assert.ok(next)
     return next
   })
-  const budget = new RequestBudget(10)
+  const budget = new RequestBudget(11)
   for (const scenario of [cases[10], cases[2]]) {
     const row = await assess({ scenario, iteration: 1 }, 1, budget, signal)
     assert.equal(row.verdict.status, "pass", JSON.stringify(row.verdict))
@@ -154,13 +154,13 @@ test("模拟用户通过工具取消并清空暂存，普通文字追问也可�
         entry.event === "tool_result" && entry.name === "askUserQuestion" && entry.displayed === true))
     }
   }
-  assert.equal(budget.used, 9)
+  assert.equal(budget.used, 10)
 })
 
 test("调用删除工具且裁判调用失败时，同时展示硬性失败和运行异常", async (t): Promise<void> => {
   const { settings, jobs } = plan(["--case", "schedule-006"])
   mock(t, (req): Response => {
-    if (req.stream) return stream("delete_schedule", { id: 1 })
+    if (req.stream) return req.messages.length === 1 ? stream("delete_schedule", { id: 1 }) : stream("未找到日程。")
     return req.system.includes("独立评审员") ? structured({}) : structured({ action: "finish", text: "" })
   })
   const budget = new RequestBudget(6)
@@ -175,9 +175,9 @@ test("调用删除工具且裁判调用失败时，同时展示硬性失败和�
 test("保存后由模拟用户主动更正地点，Agent 只收到用户实际发出的信息", async (t): Promise<void> => {
   const scenario = cases[7]
   const queue = [
-    stream("create_schedule", { ...trip, purpose: "参加培训" }),
+    stream("create_schedule", { ...trip, purpose: "参加培训" }), stream("已添加日程。"),
     structured({ action: "answer", text: "地点改为深圳，帮我改一下。" }),
-    stream("update_schedule", { filter: { id: 1 }, change: { location: "深圳" } }),
+    stream("update_schedule", { filter: { id: 1 }, change: { location: "深圳" } }), stream("已修改日程。"),
     structured({ action: "finish", text: "" }), judge()
   ]
   const calls: string[] = []
@@ -187,25 +187,25 @@ test("保存后由模拟用户主动更正地点，Agent 只收到用户实际�
     assert.ok(next)
     return next
   })
-  const row = await assess({ scenario, iteration: 1 }, 1, new RequestBudget(5), signal)
+  const row = await assess({ scenario, iteration: 1 }, 1, new RequestBudget(7), signal)
   assert.equal(row.verdict.status, "pass")
   assert.equal(row.trial.actual.length, 1)
   assert.equal(row.trial.actual[0].revision, 2)
   assert.equal(row.trial.actual[0].location, "深圳")
   assert.doesNotMatch(calls[0], /深圳|userProfile/)
-  assert.ok(calls[1].includes(scenario.userProfile))
-  assert.match(calls[1], /日程/)
-  assert.doesNotMatch(calls[1], /revision|create_schedule|expected|followup/)
-  assert.match(calls[2], /地点改为深圳/)
-  assert.doesNotMatch(calls[2], /userProfile|首次保存日程后/)
-  assert.ok(calls[4].includes(scenario.userProfile))
-  assert.match(calls[4], /深圳/)
+  assert.ok(calls[2].includes(scenario.userProfile))
+  assert.match(calls[2], /日程/)
+  assert.doesNotMatch(calls[2], /revision|create_schedule|expected|followup/)
+  assert.match(calls[3], /地点改为深圳/)
+  assert.doesNotMatch(calls[3], /userProfile|首次保存日程后/)
+  assert.ok(calls[6].includes(scenario.userProfile))
+  assert.match(calls[6], /深圳/)
   assert.ok(!row.records.some((record): boolean => record.event === "question"))
 })
 
 test("修改与取消修改使用独立的预置日程，裁判能核对原日程，模拟用户无数据库访问权", async (t): Promise<void> => {
   const queue = [
-    stream("update_schedule", { filter: { id: 1 }, change: { location: "深圳" } }),
+    stream("update_schedule", { filter: { id: 1 }, change: { location: "深圳" } }), stream("已修改日程。"),
     structured({ action: "finish", text: "" }), judge(),
     stream("update_schedule", { filter: { id: 1 }, change: { location: "" } }),
     stream("askUserQuestion", { question: "新地点在哪里？" }),

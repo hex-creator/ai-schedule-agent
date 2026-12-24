@@ -293,7 +293,7 @@ test("主循环、规划和最终回答共享摘要，分析只接收任务输�
   ]
   const { session, requests, events } = setup(t, (request): Response => {
     if (request.system.startsWith(compactionPrompt)) return answer(JSON.stringify(summary))
-    if (request.tools?.some((tool): boolean => tool.name === "plan_and_execute")) return planToolResponse()
+    if (request.tools?.some((tool): boolean => tool.name === "plan_and_execute") && !Array.isArray(request.messages.at(-1)?.content)) return planToolResponse()
     if (request.tools?.[0].name === "create_plan") {
       const call = { type: "tool_use", name: "create_plan", id: "p", input: { goal: "核对", tasks } }
       return Response.json({ stop_reason: "tool_use", content: [call] })
@@ -301,9 +301,9 @@ test("主循环、规划和最终回答共享摘要，分析只接收任务输�
     return answer("完成")
   })
   await reply(history(1460, 4).buildMessages("本轮问题"), undefined, session)
-  assert.equal(requests.length, 5)
+  assert.equal(requests.length, 6)
   const calls = events.filter((event): boolean => event.event === "api.request")
-  assert.deepEqual(calls.map((event): unknown => event.stage), ["compaction", "agent_loop", "planner", "analysis", "final"])
+  assert.deepEqual(calls.map((event): unknown => event.stage), ["compaction", "agent_loop", "planner", "analysis", "final", "agent_loop"])
   for (const [index, request] of requests.entries()) {
     const expected = Math.min(8192, 11400 - Number(calls[index].estimatedInputTokens))
     assert.equal(request.max_tokens, expected)

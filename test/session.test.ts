@@ -64,7 +64,7 @@ test("会话按序发送事件，区分模型流和轮次，追问补充只保�
 })
 
 test("等待授权时拒绝并发操作，中止后不能复用授权，只有新确认能删除", async (t): Promise<void> => {
-  const { session, schedules } = setup(t, stream("delete_schedule", { id: 1 }), stream("delete_schedule", { id: 1 }))
+  const { session, schedules } = setup(t, stream("delete_schedule", { id: 1 }), stream("delete_schedule", { id: 1 }), stream())
   schedules.create({ date: "2026-01-01", location: "杭州", people: "小李", purpose: "培训" })
   const chat = { type: "chat", content: "删除" } as const
   const pending = Promise.withResolvers<Extract<AgentEvent, { type: "approval.requested" }>>()
@@ -103,7 +103,7 @@ test("失败只发一个终态，关闭后拒绝新请求", async (t): Promise<v
 })
 
 test("管道确认只限下一条消息，清空后失效，其他连接修改后不能删除", async (t): Promise<void> => {
-  const { schedules } = setup(t, ...Array.from({ length: 3 }, (): Response => stream("delete_schedule", { id: 1 })))
+  const { schedules } = setup(t, ...Array.from({ length: 3 }, (): Response[] => [stream("delete_schedule", { id: 1 }), stream()]).flat())
   schedules.create({ date: "2026-12-10", location: "杭州", people: "小李", purpose: "培训" })
   const session = new AgentSession({ schedules, log: new LogSession((): void => {}) })
   t.after((): void => session.close())

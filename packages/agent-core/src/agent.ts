@@ -2,13 +2,14 @@ import { LogSession } from "./logging/session.ts"
 import type Anthropic from "@anthropic-ai/sdk"
 import { HistoryContext, MainContext, type Compression } from "./compaction.ts"
 import { AgentLoopContext, validateHistory, type Message } from "./context-manager.ts"
-import { ScheduleValidationError, RequestLimitError, ToolCallError } from "./errors.ts"
+import { setImmediate } from "node:timers/promises"
+import { ScheduleValidationError, ScheduleNotFoundError, ScheduleConflictError, ScheduleStorageError, RequestLimitError, ToolCallError } from "./errors.ts"
 import { agentInput, type LoopState } from "./agent-input.ts"
-import { ScheduleStore, validQuery } from "./schedule.ts"
+import { ScheduleStore } from "./schedule.ts"
 import { readAnswer, type StreamOutput } from "./model.ts"
 import { executePlanTool, planAndExecuteTool, validatePlanGoal } from "./tools/plan-and-execute.ts"
 import { askUserQuestion, questionTool, type AskUserQuestion } from "./tools/ask-user-question.ts"
-import { type PendingDeletion, queryTool, querySchedules, writeSchedule, writeTools } from "./tools/schedules.ts"
+import { type PendingDeletion, queryTool, querySchedules, TurnWrites } from "./tools/schedules.ts"
 
 export type { Message } from "./context-manager.ts"
 
@@ -76,6 +77,11 @@ export async function reply(
     answer = local === undefined
       ? await runAgentLoop(context, schedules, signal, output, pending)
       : await localAnswer(local, output)
+    signal.throwIfAborted()
+    if (local === undefined && pending?.preview) {
+      const preview = await localAnswer(pending.preview, output)
+      answer += "\n" + preview
+    }
     turn.finish("success")
     return answer
   } catch (error) {
@@ -92,6 +98,7 @@ async function runAgentLoop(
   const { question } = context
   const loop = new AgentLoopContext([question])
   const state: LoopState = {}
+  const writes = new TurnWrites()
   const supplements: { question: string, answer: string }[] = []
   const ask = output?.askUserQuestion
   const collectAnswer: AskUserQuestion | undefined = ask && (async (request, active): Promise<string | undefined> => {
@@ -100,6 +107,7 @@ async function runAgentLoop(
     return answer
   })
   for (let round = 1; round <= maxModelRequests; round++) {
+    signal.throwIfAborted()
     const prompt = agentInput(Boolean(ask), state)
     const response = await context.request(loop.build(), {
       turn: context.turn, stage: "agent_loop", signal, output, ...prompt
@@ -115,37 +123,16 @@ async function runAgentLoop(
     if (!call || calls.some((entry): boolean => !entry.id) || new Set(calls.map((entry): string => entry.id)).size !== calls.length) {
       throw new ToolCallError("模型返回的工具调用缺失或编号无效。")
     }
-    if (calls.length > 1 && calls.some((entry): boolean => entry.name !== queryTool.name)) {
-      throw new ToolCallError("只有日程查询允许同轮调用多个工具。")
+    if (calls.length > 1 && calls.some((entry): boolean =>
+      entry.name === questionTool.name || entry.name === planAndExecuteTool.name)) {
+      throw new ToolCallError("追问和计划工具必须单独调用。")
     }
-    if (prompt.toolChoice?.type === "none" || !prompt.tools?.some((tool): boolean => tool.name === call.name)) {
+    const allowed = new Set(prompt.tools?.map((entry): string => entry.name))
+    if (prompt.toolChoice?.type === "none" || calls.some((entry): boolean => !allowed.has(entry.name))) {
       throw new ToolCallError("当前不允许调用此工具。")
     }
-    if (writeTools.some((tool): boolean => tool.name === call.name)) {
-      output?.toolStart?.(call.name)
-      let result: string
-      try {
-        result = await writeSchedule(schedules, call.name, call.input, signal, output?.confirmTool, pending)
-      } catch (error) {
-        signal.throwIfAborted()
-        if (!(error instanceof ScheduleValidationError)) throw error
-        const content = JSON.stringify({ code: error.code, message: error.message })
-        output?.toolResult?.(call.name, call.input, content, call.id)
-        loop.addToolResults(blocks, [{ type: "tool_result", tool_use_id: call.id, is_error: true, content }])
-        state.action = call.name
-        state.clarifying = true
-        continue
-      }
-      output?.toolResult?.(call.name, call.input, result, call.id)
-      return localAnswer(result, output)
-    }
-    if (call.name === planAndExecuteTool.name && validatePlanGoal(call.input)) {
-      const result = await executePlanTool(context, call.input, signal, output, supplements, schedules)
-      output?.toolResult?.(call.name, call.input, result, call.id)
-      return result
-    }
+    if (round === maxModelRequests) break
     if (call.name === questionTool.name) {
-      if (round === maxModelRequests) break
       const result = await askUserQuestion(call, collectAnswer, signal)
       const content = result?.content ?? "已取消追问，本轮停止。"
       output?.toolResult?.(call.name, call.input, content, call.id)
@@ -154,31 +141,41 @@ async function runAgentLoop(
       state.clarifying = result.is_error === true
       continue
     }
-    state.readOnly = true
     if (call.name === planAndExecuteTool.name) {
-      const content = "请只传入非空字符串 goal，说明需要规划的日程查询目标。"
+      const valid = validatePlanGoal(call.input)
+      const content = valid
+        ? await executePlanTool(context, call.input, signal, output, supplements, schedules)
+        : "请只传入非空字符串 goal，说明需要规划的日程查询目标。"
+      state.readOnly = !valid
       output?.toolResult?.(call.name, call.input, content, call.id)
-      loop.addToolResults(blocks, [{ type: "tool_result", tool_use_id: call.id, is_error: true, content }])
+      loop.addToolResults(blocks, [{ type: "tool_result", tool_use_id: call.id, is_error: !valid, content }])
       continue
     }
-    if (call.name !== queryTool.name) throw new ToolCallError("未注册此工具的执行方法。")
-    if (calls.every((query): boolean => validQuery(query.input))) {
-      const answers: string[] = []
-      for (const query of calls) {
-        output?.toolStart?.(query.name)
-        const result = querySchedules(schedules, query.input, signal)
-        output?.toolResult?.(query.name, query.input, result, query.id)
-        answers.push(result)
+    const results: Anthropic.ToolResultBlockParam[] = []
+    for (const entry of calls) {
+      if (results.length) await setImmediate()
+      signal.throwIfAborted()
+      output?.toolStart?.(entry.name)
+      const result: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: entry.id }
+      let content: string
+      try {
+        if (entry.name === queryTool.name) {
+          content = querySchedules(schedules, entry.input, signal)
+        } else {
+          content = await writes.execute(schedules, entry, signal, output?.confirmTool, pending)
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof ScheduleValidationError || error instanceof ScheduleConflictError ||
+          error instanceof ScheduleNotFoundError || error instanceof ScheduleStorageError || error instanceof ToolCallError)) throw error
+        result.is_error = true
+        content = JSON.stringify({ code: error.code, message: error.message })
+        if (error instanceof ScheduleValidationError && entry.name !== queryTool.name) state.clarifying = true
       }
-      return localAnswer(answers.join("\n\n"), output)
+      signal.throwIfAborted()
+      output?.toolResult?.(entry.name, entry.input, content, entry.id)
+      results.push({ ...result, content })
     }
-    const results = calls.map((query): Anthropic.ToolResultBlockParam => {
-      const content = validQuery(query.input)
-        ? "同批其他查询参数无效，本批未执行。请修正后重新发送整批查询。"
-        : "请核对日期和筛选条件，查询全部时传入 {}。"
-      output?.toolResult?.(query.name, query.input, content, query.id)
-      return { type: "tool_result", tool_use_id: query.id, is_error: true, content }
-    })
     loop.addToolResults(blocks, results)
   }
   throw new RequestLimitError("模型连续请求工具，已停止本轮对话。")

@@ -104,3 +104,7 @@ export class ScheduleStorageError extends AgentError {
 export class ScheduleConflictError extends AgentError {
   readonly code = "SCHEDULE_CONFLICT"
 }
+
+export class ScheduleNotFoundError extends AgentError {
+  readonly code = "SCHEDULE_NOT_FOUND"
+}

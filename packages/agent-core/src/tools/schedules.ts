@@ -1,6 +1,6 @@
 import { Ajv } from "ajv"
 import type Anthropic from "@anthropic-ai/sdk"
-import { ScheduleValidationError, ToolCallError } from "../errors.ts"
+import { ScheduleNotFoundError, ScheduleValidationError, ToolCallError } from "../errors.ts"
 import {
   changeSchema, dataSchema, filterSchema, validQuery,
   type Change, type Filter, type Schedule, type ScheduleStore
@@ -40,28 +40,38 @@ function format(item: Schedule): string {
 
 export function querySchedules(store: ScheduleStore, input: unknown, signal: AbortSignal): string {
   signal.throwIfAborted()
-  if (!validQuery(input)) throw new ScheduleValidationError("日程查询条件无效。")
+  if (!validQuery(input)) throw new ScheduleValidationError("请核对日期和筛选条件，查询全部时传入 {}。")
   return store.find(input).map(format).join("\n") || "未找到匹配的日程。"
 }
 
 export class PendingDeletion {
-  private approved?: () => string
+  private readonly queue: { preview: string, approved: () => string }[] = []
+
+  get preview(): string | undefined {
+    const first = this.queue[0]
+    return first && first.preview + "\n请单独回复“确认删除”或“取消删除”。"
+  }
 
   defer(preview: string, approved: () => string): string {
-    this.approved = approved
-    return preview + "\n请单独回复“确认删除”或“取消删除”。"
+    this.queue.push({ preview, approved })
+    return "已加入待确认队列，尚未删除。程序会逐条显示确认提示。"
   }
 
   clear(): void {
-    this.approved = undefined
+    this.queue.length = 0
   }
 
   consume(content: string): string | undefined {
-    const approved = this.approved
-    this.clear()
     const text = content.trim()
-    if (text === "确认删除") return approved ? approved() : "没有待确认的删除操作。"
-    if (text === "取消删除" || (approved && /^(取消|不要|不删除|否)$/.test(text))) return "已取消删除。"
+    const cancel = text === "取消删除" || (this.queue.length && /^(取消|不要|不删除|否)$/.test(text))
+    if (text !== "确认删除" && !cancel) {
+      this.clear()
+      return
+    }
+    const next = this.queue.shift()
+    if (!next) return "没有待确认的删除操作。"
+    const result = cancel ? "已取消删除。" : next.approved()
+    return this.preview ? result + "\n" + this.preview : result
   }
 }
 
@@ -81,7 +91,7 @@ export async function writeSchedule(
     filter = input
   } else throw new ToolCallError("未知的日程工具。")
   const matches = store.find(filter)
-  if (!matches.length) return "未找到匹配的日程，未执行操作。"
+  if (!matches.length) throw new ScheduleNotFoundError("未找到匹配的日程，未执行操作。")
   if (matches.length > 1) {
     throw new ScheduleValidationError("匹配到多条日程。请用户选择一个编号。\n" + matches.map(format).join("\n"))
   }

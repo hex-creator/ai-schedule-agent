@@ -84,8 +84,7 @@ export async function runPlan(
     const response = await request(finalMessages, {
       turn, stage: "final", attempt: attempt + 1,
       system: finalPrompt,
-      signal,
-      output
+      signal
     })
     return readAnswer(response)
   })

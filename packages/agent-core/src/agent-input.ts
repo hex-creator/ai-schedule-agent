@@ -6,7 +6,6 @@ import { queryTool, writeTools } from "./tools/schedules.ts"
 import type { ModelPrompt } from "./token-budget.ts"
 
 export type LoopState = {
-  action?: string
   clarifying?: boolean
   readOnly?: boolean
 }
@@ -15,8 +14,8 @@ export function agentInput(interactive = false, state: LoopState = {}): ModelPro
   const tools: Anthropic.Tool[] = []
   const rules = [agentPrompt]
   if (!state.clarifying) {
-    if (!state.action) tools.push(queryTool, planAndExecuteTool)
-    if (!state.readOnly) tools.push(...writeTools.filter((tool): boolean => !state.action || state.action === tool.name))
+    tools.push(queryTool, planAndExecuteTool)
+    if (!state.readOnly) tools.push(...writeTools)
   }
   if (interactive) {
     tools.push(questionTool)

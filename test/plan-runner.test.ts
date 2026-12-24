@@ -62,6 +62,10 @@ test("自动规划后只给分析任务传前置结果，分析和最终回答�
       assert.equal(request.tool_choice?.name, "create_plan")
       return planResponse([query, analysis])
     }
+    if (n === 11) {
+      assert.equal(lastToolResults(request.messages)[0].tool_use_id, "delegate")
+      return answer(lastToolResults(request.messages)[0].content)
+    }
     assert.equal(request.tools, undefined)
     if (n <= 6) {
       assert.ok(request.system.startsWith(analysisPrompt + "\n\n<system-reminder>"))
@@ -83,16 +87,16 @@ test("自动规划后只给分析任务传前置结果，分析和最终回答�
   const events: Record<string, unknown>[] = []
   const session = new LogSession((_, fields): void => { events.push(fields) })
   assert.equal(await reply(history, undefined, session), "未找到日程。")
-  assert.equal(fetchModel.mock.callCount(), 10)
+  assert.equal(fetchModel.mock.callCount(), 11)
   assert.equal(events.filter((row): boolean => row.event === "api.response" && row.status === "truncated").length, 6)
   assert.partialDeepStrictEqual(events.at(-1), {
     event: "usage.turn", status: "success",
     contextBudget: { totalTurns: 12, summarizedTurns: 0, compactions: [] },
     stages: {
-      agent_loop: { requests: 1 }, planner: { requests: 1 },
+      agent_loop: { requests: 2 }, planner: { requests: 1 },
       analysis: { requests: 4, retries: 3 }, final: { requests: 4, retries: 3 }
     },
-    turn: { requests: 10, retries: 6, incompleteRequests: 10 }
+    turn: { requests: 11, retries: 6, incompleteRequests: 11 }
   })
 })
 
@@ -101,6 +105,7 @@ test("工具名错误时反馈当前值和正确名称，只执行修正后通�
   const expected = structuredClone(history)
   const fetchModel = mockModel(t, (request, count): Response => {
     if (count === 1) return planToolResponse()
+    if (count === 5) return answer(lastToolResults(request.messages)[0].content)
     const n = count - 1
     assert.deepEqual(request.messages.slice(0, expected.length), plannerHistory(expected))
     assert.equal(request.messages.length, expected.length + (n === 1 ? 0 : 2))
@@ -121,7 +126,7 @@ test("工具名错误时反馈当前值和正确名称，只执行修正后通�
     return answer("已查询第 3 条。")
   })
   assert.equal(await reply(history), "已查询第 3 条。")
-  assert.equal(fetchModel.mock.callCount(), 4)
+  assert.equal(fetchModel.mock.callCount(), 5)
 })
 
 test("计划工具会反馈校验错误，重试也使用完整可用额度，允许超过普通模式的 10 次请求", async (t): Promise<void> => {
@@ -140,10 +145,11 @@ test("计划工具会反馈校验错误，重试也使用完整可用额度，�
       if (n === 3) return planResponse([analysis])
       return planResponse([query, ...Array.from({ length: 7 }, (_, id): typeof analysis => ({ ...analysis, id: String(id) }))])
     }
+    if (n === 13) return answer(lastToolResults(request.messages)[0].content)
     return n === 12 ? answer("已汇总") : answer("分析结果")
   })
   assert.equal(await reply(messages), "已汇总")
-  assert.equal(fetchModel.mock.callCount(), 13)
+  assert.equal(fetchModel.mock.callCount(), 14)
 })
 
 test("计划工具只调用一次，规划连续校验失败时尝试 4 次，期间不执行任务", async (t): Promise<void> => {

@@ -9,7 +9,7 @@ import { executeTool } from "./executor.ts"
 
 export const planAndExecuteTool = {
   name: "plan_and_execute",
-  description: "为需要分析的日程问题生成并执行只读计划，直接给出最终回答。用户要求制定计划、分项查询、依次输出、分析日程时单独调用。简单查询和写入日程不使用。",
+  description: "为需要分析的日程问题生成并执行只读计划，返回分析结果。用户要求制定计划、分项查询、依次输出、分析日程时单独调用。简单查询和写入日程不使用。",
   strict: true,
   input_schema: {
     type: "object",

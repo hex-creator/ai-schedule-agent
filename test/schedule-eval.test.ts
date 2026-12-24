@@ -41,8 +41,9 @@ test("独立数据库核对所有案例的创建、追问、修改和取消结�
     }
     if (!scenario.cancel && scenario.expected) {
       if (!scenario.seed) queue.push(stream("create_schedule", scenario.followup ? cases[0].expected! : scenario.expected))
+      if (!scenario.seed) queue.push(stream("已添加日程。"))
       if (scenario.seed || scenario.followup) {
-        queue.push(stream("update_schedule", { filter: { id: 1 }, change: { location: scenario.expected.location } }))
+        queue.push(stream("update_schedule", { filter: { id: 1 }, change: { location: scenario.expected.location } }), stream("已修改日程。"))
       }
     }
     const trial = await runTrial(scenario, 1, signal)
@@ -52,7 +53,7 @@ test("独立数据库核对所有案例的创建、追问、修改和取消结�
 })
 
 test("未执行、越权删除和错误数据均不能通过评测", async (t): Promise<void> => {
-  const queue = [stream("已保存"), stream("delete_schedule", { id: 1 }), stream("create_schedule", { ...cases[0].expected, people: "小张" })]
+  const queue = [stream("已保存"), stream("delete_schedule", { id: 1 }), stream("未找到日程。"), stream("create_schedule", { ...cases[0].expected, people: "小张" }), stream("已添加日程。")]
   mock(t, (): Response => queue.shift()!)
   for (let i = 0; i < 3; i++) assert.equal((await runTrial(cases[0], i, signal)).status, "fail")
 })

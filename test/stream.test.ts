@@ -1,3 +1,4 @@
+import { stream as modelText } from "./schedule-mock.ts"
 import { pipe } from "../apps/cli/src/pipe.ts"
 import { AgentSession } from "@schedule/agent-core"
 import { ScheduleStore } from "../packages/agent-core/src/schedule.ts"
@@ -100,14 +101,14 @@ test("简单问题只请求一次，直接流式回复，可读取上轮对话",
   assert.equal(mock.mock.callCount(), 1)
 })
 
-test("流式工具参数分段返回后直接输出原文，不请求模型改写", async (t): Promise<void> => {
+test("流式查询参数分段返回后把结果交回模型", async (t): Promise<void> => {
   t.mock.property(process, "env", { ...process.env, ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   const fragments: string[] = []
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
     const body = parseRequest(init.body)
     assert.equal(body.stream, true)
     assert.ok(body.tools?.some((tool): boolean => tool.name === "query_schedules"))
-    assert.equal(body.messages.length, 1)
+    if (body.messages.length > 1) return modelText(lastToolResults(body.messages)[0].content)
     return new Response(
       event("message_start", { message: { role: "assistant", content: [], usage: {} } }) +
       startBlock({ type: "tool_use", id: "call-2", name: "query_schedules", input: {} }) +
@@ -120,7 +121,7 @@ test("流式工具参数分段返回后直接输出原文，不请求模型改�
     write(text): void { fragments.push(text) },
     end(): void {}
   })
-  assert.equal(fetchModel.mock.callCount(), 1)
+  assert.equal(fetchModel.mock.callCount(), 2)
   assert.deepEqual(fragments, [answer])
   assert.equal(answer, "未找到匹配的日程。")
 })
@@ -150,16 +151,20 @@ test("主循环组装分段工具参数，自动规划并执行后才流式回�
   }
   const mock = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
     const body = parseRequest(init.body)
-    if (body.tools?.some((tool): boolean => tool.name === "plan_and_execute")) return planStream()
+    if (body.messages.length === 1 && body.stream) return planStream()
     if (body.tool_choice?.name === "create_plan") {
       return Response.json({
         stop_reason: "tool_use", content: [{ type: "tool_use", id: "p", name: "create_plan", input: plan }]
       })
     }
-    assert.equal(body.stream, true)
     const result = lastToolResults(body.messages)[0]
-    assert.equal(result.tool_use_id, "p")
-    assert.match(parseTaskResults(result.content)[0].result, /未找到匹配的日程/)
+    if (!body.stream) {
+      assert.equal(result.tool_use_id, "p")
+      assert.match(parseTaskResults(result.content)[0].result, /未找到匹配的日程/)
+      return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "分析完成" }] })
+    }
+    assert.equal(result.tool_use_id, "delegate")
+    assert.equal(result.content, "分析完成")
     return new Response(startBlock({ type: "text", text: "" }) +
       delta({ type: "text_delta", text: "第 1 条" }) +
       delta({ type: "text_delta", text: "是项目会议。" }) + finish("end_turn"), { headers })
@@ -172,7 +177,7 @@ test("主循环组装分段工具参数，自动规划并执行后才流式回�
   })
   assert.equal(answer, "第 1 条是项目会议。")
   assert.deepEqual(events, ["plan_and_execute", "plan", "start", "complete", "第 1 条", "是项目会议。"])
-  assert.equal(mock.mock.callCount(), 3)
+  assert.equal(mock.mock.callCount(), 4)
 })
 
 test("CLI 中断的回答不写入历史，后续追问仍可看到上次成功的问答", async (t): Promise<void> => {
@@ -302,6 +307,7 @@ test("CLI 移除 /plan，模型自主调用计划工具，计划先展示，最�
         stop_reason: "tool_use", content: [{ type: "tool_use", id: "p", name: "create_plan", input: plan }]
       })
     }
+    if (!body.stream) return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "分析完成" }] })
     const followup = body.messages.at(-1)?.content === "谢谢"
     if (followup) {
       assert.ok(body.tools?.some((tool): boolean => tool.name === "plan_and_execute"))
@@ -312,7 +318,7 @@ test("CLI 移除 /plan，模型自主调用计划工具，计划先展示，最�
       delta({ type: "text_delta", text: followup ? "不客气" : "已汇总" }) + finish("end_turn"), { headers })
   })
   await runPipe()
-  assert.equal(fetchModel.mock.callCount(), 4)
+  assert.equal(fetchModel.mock.callCount(), 5)
   assert.equal(lines.filter((line): boolean => line.includes("未知命令")).length, 2)
   assert.doesNotMatch(lines.join("\n"), /\/plan/)
   assert.match(lines.join("\n"), /执行计划/)
@@ -388,6 +394,7 @@ test("追问后进入计划，规划和最终回答保留用户补充，不附�
     streamedTool("askUserQuestion", { question: supplement.question }),
     planStream(),
     Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "p", name: "create_plan", input: plan }] }),
+    Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "分析完成" }] }),
     new Response(startBlock({ type: "text", text: "" }) + delta({ type: "text_delta", text: "已查询。" }) + finish("end_turn"), { headers })
   ]
   const requests: ReturnType<typeof parseRequest>[] = []
@@ -402,9 +409,9 @@ test("追问后进入计划，规划和最终回答保留用户补充，不附�
     async askUserQuestion(): Promise<string> { return supplement.answer }
   }, new LogSession(), schedules)
   assert.equal(answer, "已查询。")
-  assert.equal(requests.length, 4)
+  assert.equal(requests.length, 5)
   assert.deepEqual(requests[2].tools?.map((tool): string => tool.name), ["create_plan"])
-  for (const request of requests.slice(2)) {
+  for (const request of requests.slice(2, 4)) {
     assert.equal(request.messages[0].content, JSON.stringify({
       user_message: user, goal: "分项查询日程", supplements: [supplement]
     }))
@@ -421,7 +428,8 @@ test("安排日程缺少日期时只开放追问，答复配对后在同一轮�
   const responses = [
     streamedTool("create_schedule", partial),
     streamedTool("askUserQuestion", { question: "哪天出发？" }, "ask-date"),
-    streamedTool("create_schedule", { ...partial, ...dates })
+    streamedTool("create_schedule", { ...partial, ...dates }),
+    modelText("已添加日程，杭州培训。")
   ]
   const requests: ReturnType<typeof parseRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
@@ -442,9 +450,10 @@ test("安排日程缺少日期时只开放追问，答复配对后在同一轮�
   }, new LogSession(), schedules)
   assert.match(result, /已添加日程/)
   assert.match(result, /杭州/)
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
+  assert.match(lastToolResults(requests[3].messages)[0].content, /已添加日程/)
   assert.deepEqual(requests[1].tools?.map((tool): string => tool.name), ["askUserQuestion"])
-  assert.deepEqual(requests[2].tools?.map((tool): string => tool.name), ["create_schedule", "askUserQuestion"])
+  assert.deepEqual(requests[2].tools?.map((tool): string => tool.name), ["query_schedules", "plan_and_execute", "create_schedule", "update_schedule", "delete_schedule", "askUserQuestion"])
   assert.deepEqual(lastToolResults(requests[2].messages), [
     { type: "tool_result", tool_use_id: "ask-date", content: JSON.stringify({ answer }) }
   ])
@@ -491,7 +500,7 @@ test("追问回答不能代替删除授权", async (t): Promise<void> => {
   schedules.create({ date: "2026-01-01", location: "杭州", people: "小李", purpose: "培训" })
   const responses = [
     streamedTool("askUserQuestion", { question: "查看哪一张？" }),
-    streamedTool("delete_schedule", { id: 1 })
+    streamedTool("delete_schedule", { id: 1 }), modelText("已取消删除。")
   ]
   t.mock.method(globalThis, "fetch", async (): Promise<Response> => {
     const next = responses.shift()

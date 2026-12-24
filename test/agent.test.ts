@@ -24,6 +24,11 @@ test("同轮查询多条日程时按调用顺序直接返回匹配结果和未�
     assert.ok(tools?.some((tool): boolean => tool.name === call.name))
     assert.ok(tools?.some((tool): boolean => tool.name === "plan_and_execute"))
     assert.ok(!tools?.some((tool): boolean => tool.name === "create_plan"))
+    if (messages.length > 1) {
+      const results = lastToolResults(messages)
+      assert.deepEqual(results.map((item): string => item.tool_use_id), [call.id, missing.id])
+      return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: results.map((item): string => item.content).join("\n\n") }] })
+    }
     assert.deepEqual(messages, [question])
     return Response.json({ stop_reason: "tool_use", content: [call, missing] })
   })
@@ -32,7 +37,7 @@ test("同轮查询多条日程时按调用顺序直接返回匹配结果和未�
   t.after((): void => store.close())
   store.create({ date: "2026-12-10", location: "杭州", people: "小李", purpose: "培训" })
   assert.equal(await reply([question], undefined, undefined, store), "#1 · 2026-12-10 · 杭州 · 小李 · 培训\n\n未找到匹配的日程。")
-  assert.equal(fetchModel.mock.callCount(), 1)
+  assert.equal(fetchModel.mock.callCount(), 2)
 })
 
 test("计划工具或普通查询收到 max_tokens 时停止，不执行截断的工具调用", async (t): Promise<void> => {
@@ -145,17 +150,18 @@ test("reply 为无效参数返回工具错误，并在模型改用空对象后�
     }
 
     const results = lastToolResults(messages)
+    if (messages.length === 5) return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: results[0].content }] })
     assert.equal(messages.length, 3)
     assert.deepEqual(results, invalidCalls.map((call): Anthropic.ToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,
       is_error: true,
-      content: "请核对日期和筛选条件，查询全部时传入 {}。"
+      content: JSON.stringify({ code: "INVALID_SCHEDULE", message: "请核对日期和筛选条件，查询全部时传入 {}。" })
     })))
     return Response.json({ stop_reason: "tool_use", content: [retry] })
   })
 
   const answer = await reply([{ role: "user", content: "给我全部日程" }])
   assert.equal(answer, "未找到匹配的日程。")
-  assert.equal(fetchModel.mock.callCount(), 2)
+  assert.equal(fetchModel.mock.callCount(), 3)
 })
