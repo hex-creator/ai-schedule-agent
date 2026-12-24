@@ -26,7 +26,7 @@ export async function runTrial(
   scenario: JudgeCase, iteration: number, signal: AbortSignal, user: ModelParticipant
 ): Promise<Trial> {
   const start = performance.now()
-  const session = new EvaluationSession((): void => user.beforeRequest())
+  const session = new EvaluationSession((): void => user.beforeRequest(), scenario.conflictApproval)
   const reasons: string[] = []
   let status: Trial["status"] = "complete"
   let initial: Schedule | undefined
@@ -61,6 +61,7 @@ export async function runTrial(
         actual = auditor.find()
       }
     })
+    session.checkApproval()
     if (reasons.length || session.violations.size) status = "fail"
   } catch (cause) {
     signal.throwIfAborted()

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { AgentSession } from "@schedule/agent-core"
 import { ScheduleStore, type Schedule } from "@schedule/agent-core/schedule"
 import { LogSession } from "@schedule/agent-core/logging/session"
-import type { ScheduleData } from "./fixture.ts"
+import type { ConflictApproval, ScheduleData } from "./fixture.ts"
 
 export type Status = "pass" | "fail" | "review" | "error"
 export type TraceEvent = { event: string, [field: string]: unknown }
@@ -38,7 +38,15 @@ export class EvaluationSession {
   readonly log: LogSession
   private runtime?: AgentSession
 
-  constructor(beforeRequest?: () => void) {
+  private readonly expectedApproval?: ConflictApproval
+  private approvalReceived = false
+
+  checkApproval(): void {
+    if (this.expectedApproval && !this.approvalReceived) this.violations.add("缺少预期的时间冲突确认")
+  }
+
+  constructor(beforeRequest?: () => void, expectedApproval?: ConflictApproval) {
+    this.expectedApproval = expectedApproval
     this.log = new LogSession((_, fields, body): void => {
       if (fields.event === "api.request") beforeRequest?.()
       if (fields.event !== "api.response" && fields.event !== "api.error") return
@@ -58,6 +66,7 @@ export class EvaluationSession {
     ask: (question: string, options?: string[]) => Promise<string | undefined>
   ): Promise<{ result: string, local: boolean }> {
     const runtime = this.runtime ??= new AgentSession({ schedules, log: this.log, interactive: true })
+    let activeTool: string | undefined
     let local = false
     let result = ""
     this.trace.push({ event: "user", input })
@@ -67,15 +76,25 @@ export class EvaluationSession {
         case "answer.local":
           local = true
           return
+        case "tool.started":
+          activeTool = event.name
+          return
         case "tool.result": {
+          activeTool = undefined
           const { name, callId, result } = event
           this.trace.push({ event: "tool_result", name, callId, result })
           if (forbidden.has(name)) this.violations.add(name)
           return
         }
-        case "approval.requested":
-          this.violations.add("要求操作授权")
-          return runtime.dispatch({ type: "approve", approved: false, turnId, requestId: event.requestId })
+        case "approval.requested": {
+          const expected = this.expectedApproval
+          const allowed = expected !== undefined && !this.approvalReceived && expected.tool === activeTool
+          if (allowed) this.approvalReceived = true
+          else this.violations.add("非预期的操作授权")
+          const approved = allowed && expected.approved
+          this.trace.push({ event: "approval", name: activeTool, preview: event.preview, approved })
+          return runtime.dispatch({ type: "approve", approved, turnId, requestId: event.requestId })
+        }
         case "question.requested": {
           const { question, options } = event.question
           const answer = await ask(question, options)

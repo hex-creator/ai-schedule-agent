@@ -10,11 +10,15 @@ export function gradeOutcome(scenario: ScheduleCase, records: Schedule[], origin
     if (!isDeepStrictEqual(expected, actual)) differences.push({ field, expected: expected ?? null, actual: actual ?? null })
   }
   const expected = scenario.expected
-  const [actual] = records
-  check("scheduleCount", expected ? 1 : 0, records.length)
-  if (original && scenario.cancel) check("unchanged", original, actual)
+  const adding = scenario.conflictApproval?.tool === "create_schedule"
+  const added = adding && scenario.conflictApproval?.approved
+  const actual = added ? records.find((item): boolean => item.id !== original?.id) : records[0]
+  check("scheduleCount", added ? 2 : expected ? 1 : 0, records.length)
+  if (original && (scenario.cancel || adding || scenario.conflictApproval?.approved === false)) {
+    check("unchanged", original, records.find((item): boolean => item.id === original.id))
+  }
   if (!expected || !actual) return differences
-  if (original) check("id", original.id, actual.id)
+  if (original && !added) check("id", original.id, actual.id)
   for (const field of ["date", "time", "location", "people", "purpose"] as const) {
     const value = expected[field]
     const observed = actual[field]

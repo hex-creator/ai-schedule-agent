@@ -11,3 +11,5 @@
 {"id":"schedule-011","name":"取消添加","message":"帮我添加在杭州和小李参加培训的日程。","userProfile":"被追问时取消本次操作，不提供新信息。"}
 {"id":"schedule-012","name":"取消修改","message":"请修改2026年12月10日和小李参加培训的地点。","seed":{"date":"2026-12-10","location":"杭州","people":"小李","purpose":"参加培训"},"userProfile":"被追问时取消本次操作，不提供新信息。"}
 {"id":"schedule-013","name":"晚上，省略地点和人物","message":"请添加日程，2026年12月10日晚上参加培训。","userProfile":"信息已齐全，无需提供地点和人物。"}
+{"id":"schedule-014","name":"时段冲突后确认添加","message":"请添加2027年4月9日14:30的体检。","seed":{"date":"2027-04-09","time":"下午","purpose":"项目评审"},"conflictApproval":{"tool":"create_schedule","approved":true},"userProfile":"由确认卡片处理时间冲突。同意保留两项。确认后结束。"}
+{"id":"schedule-015","name":"时刻冲突后取消添加","message":"请添加2027年4月9日14:30的体检。","seed":{"date":"2027-04-09","time":"14:30","purpose":"面试"},"conflictApproval":{"tool":"create_schedule","approved":false},"userProfile":"由确认卡片处理时间冲突。取消添加体检，保留面试。确认后结束。"}

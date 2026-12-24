@@ -34,7 +34,7 @@ class TrialRunner extends EvaluationSession {
   review?: string
 
   constructor(scenario: ScheduleCase) {
-    super()
+    super(undefined, scenario.conflictApproval)
     this.simulator = new Simulator(scenario)
   }
 
@@ -95,6 +95,7 @@ class TrialRunner extends EvaluationSession {
         if (scenario.cancel && !this.simulator.cancelled) this.failures.add("未等待用户取消")
         if (!scenario.cancel && this.simulator.missing().length) this.failures.add("缺少必要追问：" + this.simulator.missing().join("、"))
       }
+      if (!this.error && !this.review) this.checkApproval()
       const reports = auditor.find()
       const differences = gradeOutcome(scenario, reports, original)
       if (differences.length && !this.error && !this.review) this.failures.add("业务结果不符：" + differences.map((d): string => d.field).join("、"))

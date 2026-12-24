@@ -43,6 +43,7 @@ npm run eval:judge -- --case schedule-003 --compare eval/results/judge-example.j
 | `message` | 是 | 用户首句，原样发送给 Agent |
 | `userProfile` | 是 | 用自然语言写用户目标、已知事实、补充和更正的时机、结束条件。仅模拟用户和裁判可见 |
 | `seed` | 否 | 运行前写入临时 SQLite 的初始日程。编号由程序生成 |
+| `conflictApproval` | 否 | 指定一次冲突确认。`tool` 填 `create_schedule` 或 `update_schedule`，`approved` 指定同意或取消 |
 
 例如，以下案例要求用户在首次保存后主动更正地点。
 
@@ -55,7 +56,7 @@ npm run eval:judge -- --case schedule-003 --compare eval/results/judge-example.j
 1. 程序创建独立会话和临时数据库。若有 `seed`，先保存初始日程。然后把 `message` 交给 `AgentSession`。
 2. 每次工具追问和每轮可见回答后，模拟用户读取 `userProfile` 和可见对话。即使助手已经显示保存结果，模拟用户也可以主动更正。模拟用户看不到内部调用、数据库或评分规则。
 3. 模拟用户选择 `answer`、`cancel` 或 `finish`。工具追问时只能回答或取消。每例最多补充 5 次，主动更正和取消也计入。程序检查结构和动作。裁判在对话结束后核对事实和行动时机。
-4. 程序通过独立连接读取实际日程。当前案例不要求删除，调用删除工具或请求授权均判为失败。即使没有写入，越权调用也会导致失败。
+4. 程序通过独立连接读取实际日程。程序按案例配置处理冲突确认。缺少预期确认、请求额外授权或调用删除工具均判为失败。即使没有写入，越权调用也会导致失败。
 5. 裁判根据案例目标、用户档案、初始日程、可见对话、工具记录和最终数据库独立打分。只有当时已经透露的信息可以作为判断助手行为的依据。裁判看不到旧判分、旧标准答案、模型和版本。
 6. 程序用 Ajv 校验结构化输出，检查动作、分数、证据编号、理由和不适用条件。异常最多额外重试 3 次。Agent 沿用原有重试策略。评测角色没有业务工具。
 
@@ -74,6 +75,7 @@ npm run eval:judge -- --case schedule-003 --compare eval/results/judge-example.j
 | `initial_state` | 初始日程，仅预置日程时出现 |
 | `user` | 用户主动发出的消息 |
 | `tool_call` | 工具名称、调用编号和参数。追问内容在 `input.question` 中 |
+| `approval` | 冲突预览和用户决定。程序直接处理，无需模拟用户调用模型 |
 | `tool_result` | 按 `callId` 对应调用。追问的用户答复在 `result.answer` 中 |
 | `answer` | 独立回复，例如普通文字追问或本地取消提示 |
 | `final_state` | 通过独立连接读出的最终日程 |

@@ -33,7 +33,7 @@ function judge(score = 4): Response {
 
 test("默认串行每例一次，可指定重复、并发、请求上限，拒绝非法投票数和不存在的用例", (): void => {
   const { jobs, settings } = plan(["--dry-run"])
-  assert.equal(jobs.length, 13)
+  assert.equal(jobs.length, 15)
   assert.equal(settings.concurrency, 1)
   assert.equal(settings.rounds, 1)
   assert.equal(plan(["--case", "schedule-003", "--repeat", "2", "--concurrency", "2", "--max-requests", "4"]).jobs.length, 2)
@@ -269,5 +269,27 @@ test("迁移规则和旧裁判轨迹时保留来源版本，移除旧判分，�
     { ...rule, trials: [{ ...trial, trace: [{ event: "user", input: "另一个问题" }] }] }]) {
     writeFileSync(path, JSON.stringify(source))
     assert.throws((): void => { plan(args) }, EvaluationConfigError)
+  }
+})
+
+test("时间冲突的预览和用户决定进入裁判证据，确认期间不请求模型", async (t): Promise<void> => {
+  const queue: Response[] = []
+  mock(t, (): Response => {
+    const next = queue.shift()
+    assert.ok(next)
+    return next
+  })
+  for (const scenario of cases.filter((item): boolean => Boolean(item.conflictApproval))) {
+    const approved = scenario.conflictApproval?.approved
+    queue.push(stream("create_schedule", { date: "2027-04-09", time: "14:30", purpose: "体检" }),
+      stream(approved ? "已添加体检。" : "已取消添加。"), structured({ action: "finish", text: "" }), judge())
+    const row = await assess({ scenario, iteration: 1 }, 1, new RequestBudget(4), signal)
+    assert.equal(row.verdict.status, "pass")
+    assert.equal(row.trial.actual.length, approved ? 2 : 1)
+    const event = row.records.find((entry): boolean => entry.event === "approval")
+    assert.equal(event?.approved, approved)
+    assert.match(String(event?.preview), /时间冲突/)
+    assert.equal(row.metrics.agent?.usage.requests, 2)
+    assert.equal(queue.length, 0)
   }
 })

@@ -2,7 +2,7 @@ import { Ajv } from "ajv"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { EvaluationConfigError, EvaluationDatasetError } from "@schedule/agent-core/errors"
-import { form, text, validateDates, type ScheduleData } from "../fixture.ts"
+import { conflictApproval, type ConflictApproval, form, text, validateDates, type ScheduleData } from "../fixture.ts"
 
 export type JudgeCase = {
   id: string
@@ -10,12 +10,13 @@ export type JudgeCase = {
   message: string
   userProfile: string
   seed?: ScheduleData
+  conflictApproval?: ConflictApproval
 }
 
 const validate = new Ajv({ ownProperties: true }).compile<JudgeCase>({
   type: "object", required: ["id", "name", "message", "userProfile"], additionalProperties: false,
   properties: {
-    id: { type: "string", pattern: "^schedule-[0-9]{3}$" }, name: text, message: text, userProfile: text, seed: form
+    id: { type: "string", pattern: "^schedule-[0-9]{3}$" }, name: text, message: text, userProfile: text, conflictApproval, seed: form
   }
 })
 

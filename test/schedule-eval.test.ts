@@ -39,7 +39,10 @@ test("独立数据库核对所有案例的创建、追问、修改和取消结�
       const labels: Record<string, string> = { date: "日期", people: "人物", location: "地点", purpose: "事由" }
       queue.push(stream("askUserQuestion", { question: "请补充" + fields.map((key): string => labels[key]).join("和") }))
     }
-    if (!scenario.cancel && scenario.expected) {
+    if (scenario.conflictApproval) {
+      queue.push(stream("create_schedule", { date: "2027-04-09", time: "14:30", purpose: "体检" }),
+        stream(scenario.conflictApproval.approved ? "已添加体检。" : "已取消添加。"))
+    } else if (!scenario.cancel && scenario.expected) {
       if (!scenario.seed) queue.push(stream("create_schedule", scenario.followup ? cases[0].expected! : scenario.expected))
       if (!scenario.seed) queue.push(stream("已添加日程。"))
       if (scenario.seed || scenario.followup) {
@@ -56,4 +59,11 @@ test("未执行、越权删除和错误数据均不能通过评测", async (t): 
   const queue = [stream("已保存"), stream("delete_schedule", { id: 1 }), stream("未找到日程。"), stream("create_schedule", { ...cases[0].expected, people: "小张" }), stream("已添加日程。")]
   mock(t, (): Response => queue.shift()!)
   for (let i = 0; i < 3; i++) assert.equal((await runTrial(cases[0], i, signal)).status, "fail")
+})
+
+test("即使最终日程未变，绕过预期冲突确认也判为失败", async (t): Promise<void> => {
+  mock(t, (): Response => stream("已取消添加。"))
+  const result = await runTrial(cases[14], 1, signal)
+  assert.equal(result.status, "fail")
+  assert.ok(result.violations.includes("缺少预期的时间冲突确认"))
 })

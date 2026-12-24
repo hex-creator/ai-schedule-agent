@@ -2,7 +2,7 @@ import { Ajv } from "ajv"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { EvaluationDatasetError } from "@schedule/agent-core/errors"
-import { form, text, validateDates, type ScheduleData } from "../fixture.ts"
+import { conflictApproval, type ConflictApproval, form, text, validateDates, type ScheduleData } from "../fixture.ts"
 
 export type { ScheduleData } from "../fixture.ts"
 
@@ -13,6 +13,7 @@ export type ScheduleCase = {
   name: string
   message: string
   seed?: ScheduleData
+  conflictApproval?: ConflictApproval
   followup?: string
   known?: Field[]
   answers: Partial<Record<Field, string>>
@@ -26,7 +27,7 @@ const validate = new Ajv({ ownProperties: true }).compile<ScheduleCase>({
   type: "object", required: ["id", "name", "message", "answers", "aliases", "expected"], additionalProperties: false,
   properties: {
     id: { type: "string", pattern: "^schedule-[0-9]{3}$" }, name: text, message: text,
-    seed: form, followup: text, extra: text, cancel: { type: "boolean" },
+    conflictApproval, seed: form, followup: text, extra: text, cancel: { type: "boolean" },
     known: { type: "array", items: { enum: fields }, uniqueItems: true },
     answers: { type: "object", propertyNames: { enum: fields }, additionalProperties: text },
     aliases: { type: "object", additionalProperties: { type: "array", items: text, uniqueItems: true } },
