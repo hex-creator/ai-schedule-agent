@@ -5,7 +5,7 @@ import { test } from "node:test"
 import { reply } from "../packages/agent-core/src/agent.ts"
 import { agentPrompt } from "../packages/agent-core/src/prompts.ts"
 import { ConfigurationError, ModelOutputLimitError, ModelRequestError, ModelResponseError, RequestLimitError, ToolCallError } from "../packages/agent-core/src/errors.ts"
-import { lastToolResults, parseRequest } from "./model-request.ts"
+import { lastToolResults, parseTurnRequest } from "./model-request.ts"
 
 test("同轮查询多条日程时按调用顺序直接返回匹配结果和未找到提示", async (t): Promise<void> => {
   t.mock.property(process, "env", {
@@ -19,7 +19,7 @@ test("同轮查询多条日程时按调用顺序直接返回匹配结果和未�
   const missing = { ...call, id: "query-call-2", input: { id: 99 } }
 
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const { messages, tools, system } = parseRequest(init.body)
+    const { messages, tools, system } = parseTurnRequest(init.body)
     assert.ok(system.startsWith(agentPrompt))
     assert.ok(tools?.some((tool): boolean => tool.name === call.name))
     assert.ok(tools?.some((tool): boolean => tool.name === "plan_and_execute"))
@@ -83,7 +83,7 @@ test("普通查询最多调用模型 10 次", async (t): Promise<void> => {
   t.mock.property(process, "env", { ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   const tools: string[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     const name = request.tools?.[0].name
     assert.ok(name)
     tools.push(name)
@@ -144,7 +144,7 @@ test("reply 为无效参数返回工具错误，并在模型改用空对象后�
   const retry = { ...tool, id: "retry", input: {} }
 
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const { messages } = parseRequest(init.body)
+    const { messages } = parseTurnRequest(init.body)
     if (messages.length === 1) {
       return Response.json({ stop_reason: "tool_use", content: invalidCalls })
     }

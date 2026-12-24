@@ -35,7 +35,7 @@ export function executePlanTool(
       if (!validatePlanGoal(params)) throw new ToolCallError("计划工具需要一个非空目标。")
       output?.toolStart?.(planAndExecuteTool.name)
       const content = JSON.stringify({ user_message: main.question.content, goal: params.goal, supplements })
-      return runPlan(main, [{ role: "user", content }], active, schedules, output)
+      return runPlan(main, [main.userMessage(content)], active, schedules, output)
     }
   }, input, signal)
 }

@@ -8,7 +8,7 @@ import { LogSession } from "../packages/agent-core/src/logging/session.ts"
 import { compactionPrompt } from "../packages/agent-core/src/prompts.ts"
 import { summarySchema } from "../packages/agent-core/src/summary.ts"
 import { estimateText } from "../packages/agent-core/src/token-budget.ts"
-import { parseRequest, planToolResponse, type ModelRequest } from "./model-request.ts"
+import { parseTurnRequest, planToolResponse, type ModelRequest } from "./model-request.ts"
 
 const summary = { goals: [], facts: [{ turn: 1, text: "开会一次" }], corrections: [], completed: [], pending: [] }
 const outputConfig = { format: { type: "json_schema", schema: summarySchema } }
@@ -39,7 +39,7 @@ function setup(
   const session = new LogSession((_, fields): void => { events.push(fields) })
   const requests: ModelRequest[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     requests.push(request)
     if (respond) return respond(request, requests.length)
     return answer(request.system.startsWith(compactionPrompt) ? JSON.stringify(summary) : "完成")
@@ -135,7 +135,7 @@ test("按输入估算触发压缩，动态预留摘要输出，旧摘要复用�
   await reply(full, undefined, session)
   assert.equal(requests.length, 2)
   const [compact, agent] = requests
-  assert.ok(compact.system.startsWith(compactionPrompt + "\n\n<system-reminder>"))
+  assert.equal(compact.system, compactionPrompt)
   assert.deepEqual(compact.output_config, outputConfig)
   assert.equal(agent.output_config, undefined)
   const payload = compact.messages[0].content
@@ -164,7 +164,7 @@ test("按输入估算触发压缩，动态预留摘要输出，旧摘要复用�
   assert.equal(requests[2].messages[1].content, JSON.stringify(summary))
   for (let i = 1; i <= 3; i++) context.rememberTurn(`新问题${i}`, "文".repeat(1450))
   await reply(context.buildMessages("再次追问"), undefined, session)
-  assert.ok(requests[3].system.startsWith(compactionPrompt + "\n\n<system-reminder>"))
+  assert.equal(requests[3].system, compactionPrompt)
   const content = requests[3].messages[0].content
   assert.ok(typeof content === "string")
   assert.ok(content.includes(JSON.stringify(summary)))
@@ -245,7 +245,7 @@ test("工具调用把输入推过硬上限时先压缩旧历史，当前问题�
     return answer("完成")
   })
   await reply(history(640).buildMessages("本轮问题"), undefined, session)
-  assert.ok(requests[1].system.startsWith(compactionPrompt + "\n\n<system-reminder>"))
+  assert.equal(requests[1].system, compactionPrompt)
   const calls = events.filter((event): boolean => event.event === "api.request")
   for (const [index, request] of requests.entries()) {
     assert.equal(request.max_tokens, Math.min(8192, 11400 - Number(calls[index].estimatedInputTokens)))
@@ -269,8 +269,8 @@ test("预计输入低于 85% 时保留原文，达到阈值时立即压缩", asy
     await reply(input, undefined, session)
   }
   assert.equal(requests.length, 4)
-  assert.equal(requests[1].system.split("<system-reminder>")[0], requests[0].system.split("<system-reminder>")[0])
-  assert.ok(requests[2].system.startsWith(compactionPrompt + "\n\n<system-reminder>"))
+  assert.equal(requests[1].system, requests[0].system)
+  assert.equal(requests[2].system, compactionPrompt)
   assert.partialDeepStrictEqual(events.at(-1), {
     contextBudget: { compactions: [{ beforeTokens: 10200, compressedTurns: 1 }] }
   })
@@ -281,7 +281,7 @@ test("使用项目默认容量时，SDK 能发送按模型最大输出配置的�
   const { session, requests } = setup(t, undefined, limits)
   await reply(history(100000).buildMessages("继续"), undefined, session)
   assert.equal(requests.length, 2)
-  assert.ok(requests[0].system.startsWith(compactionPrompt + "\n\n<system-reminder>"))
+  assert.equal(requests[0].system, compactionPrompt)
   assert.equal(requests[0].max_tokens, limits.maxOutputTokens)
   assert.equal(requests[1].messages[1].content, JSON.stringify(summary))
 })

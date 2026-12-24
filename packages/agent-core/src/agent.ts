@@ -99,8 +99,7 @@ export async function reply(
 async function runAgentLoop(
   context: MainContext, schedules: ScheduleStore, signal: AbortSignal, output?: StreamOutput, pending?: PendingApprovals
 ): Promise<string> {
-  const { question } = context
-  const loop = new AgentLoopContext([question])
+  const loop = new AgentLoopContext([context.userMessage(context.question.content)])
   const state: LoopState = {}
   const writes = new TurnWrites()
   const supplements: { question: string, answer: string }[] = []

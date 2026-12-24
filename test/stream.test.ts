@@ -7,9 +7,11 @@ import assert from "node:assert/strict"
 import { Readable } from "node:stream"
 import type { Task } from "../packages/agent-core/src/plan.ts"
 import { test } from "node:test"
+import { agentInput } from "../packages/agent-core/src/agent-input.ts"
+import { estimateInput, getModelLimits } from "../packages/agent-core/src/token-budget.ts"
 import { reply } from "../packages/agent-core/src/agent.ts"
 import { LogSession } from "../packages/agent-core/src/logging/session.ts"
-import { lastToolResults, parseRequest, parseTaskResults } from "./model-request.ts"
+import { lastToolResults, parseTurnRequest, parseTaskResults } from "./model-request.ts"
 
 async function runPipe(): Promise<void> {
   const session = new AgentSession({ debugPlan: process.env.DEBUG_PLAN === "1" })
@@ -55,7 +57,7 @@ test("普通查询使用模型可用额度，流式回答超过 1024 Token 后�
   const limits: number[] = []
   const text = "日程安排".repeat(300)
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     limits.push(request.max_tokens)
     return new Response(startBlock({ type: "text", text: "" }) +
       delta({ type: "text_delta", text }) + finish("end_turn", 1500), { headers })
@@ -80,7 +82,7 @@ test("简单问题只请求一次，直接流式回复，可读取上轮对话",
     { role: "user", content: "谢谢" }
   ] as const
   const mock = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const body = parseRequest(init.body)
+    const body = parseTurnRequest(init.body)
     assert.deepEqual(body.messages, messages)
     assert.ok(body.tools?.some((tool): boolean => tool.name === "plan_and_execute"))
     return new Response(startBlock({ type: "text", text: "" }) +
@@ -96,7 +98,8 @@ test("简单问题只请求一次，直接流式回复，可读取上轮对话",
   })
   assert.equal(answer, "不客气。")
   assert.equal(usage.length, 2)
-  assert.ok(usage[1] > usage[0])
+  const retained = estimateInput([...messages, { role: "assistant", content: answer }], agentInput())
+  assert.equal(usage[1], retained / getModelLimits("gpt-6-sol").contextWindow)
   assert.deepEqual(fragments, ["不", "客气。"])
   assert.equal(mock.mock.callCount(), 1)
 })
@@ -105,7 +108,7 @@ test("流式查询参数分段返回后把结果交回模型", async (t): Promis
   t.mock.property(process, "env", { ...process.env, ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   const fragments: string[] = []
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const body = parseRequest(init.body)
+    const body = parseTurnRequest(init.body)
     assert.equal(body.stream, true)
     assert.ok(body.tools?.some((tool): boolean => tool.name === "query_schedules"))
     if (body.messages.length > 1) return modelText(lastToolResults(body.messages)[0].content)
@@ -150,7 +153,7 @@ test("主循环组装分段工具参数，自动规划并执行后才流式回�
     }]
   }
   const mock = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const body = parseRequest(init.body)
+    const body = parseTurnRequest(init.body)
     if (body.messages.length === 1 && body.stream) return planStream()
     if (body.tool_choice?.name === "create_plan") {
       return Response.json({
@@ -188,7 +191,7 @@ test("CLI 中断的回答不写入历史，后续追问仍可看到上次成功�
   t.mock.property(process, "env", { ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   const requests: unknown[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    requests.push(parseRequest(init.body).messages)
+    requests.push(parseTurnRequest(init.body).messages)
     const failed = requests.length === 2
     return new Response(startBlock({ type: "text", text: "" }) +
       delta({ type: "text_delta", text: failed ? "不完整的回复" : "您好" }) +
@@ -209,9 +212,9 @@ test("CLI 的 /compact 直接生成摘要，空历史和重复命令不调用模
   const lines: string[] = []
   t.mock.method(console, "log", (line: string): void => { lines.push(line) })
   const summary = { goals: [], facts: [{ turn: 1, text: "周一开会" }], corrections: [], completed: [], pending: [] }
-  const requests: ReturnType<typeof parseRequest>[] = []
+  const requests: ReturnType<typeof parseTurnRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     requests.push(request)
     if (!request.stream) {
       return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(summary) }] })
@@ -240,7 +243,7 @@ test("CLI 的 /clear 重置历史、会话编号和累计用量", async (t): Pro
   const turns = t.mock.method(LogSession.prototype, "startTurn")
   const lengths: number[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    lengths.push(parseRequest(init.body).messages.length)
+    lengths.push(parseTurnRequest(init.body).messages.length)
     return new Response(startBlock({ type: "text", text: "" }) +
       delta({ type: "text_delta", text: "你好" }) + finish("end_turn"), { headers })
   })
@@ -266,7 +269,7 @@ for (const debug of ["0", "1"]) {
     t.mock.property(process, "env", { ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test", DEBUG_PLAN: debug })
     const plan = { goal: "仅调试时可见", tasks: [] }
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-      const request = parseRequest(init.body)
+      const request = parseTurnRequest(init.body)
       if (request.stream) {
         if (request.messages.length === 1) return planStream()
         assert.match(lastToolResults(request.messages)[0].content, /重试 3 次后仍失败/)
@@ -299,7 +302,7 @@ test("CLI 移除 /plan，模型自主调用计划工具，计划先展示，最�
     }))
   }
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const body = parseRequest(init.body)
+    const body = parseTurnRequest(init.body)
     if (body.messages.length === 1 && body.stream) {
       assert.equal(body.messages[0].content, "分别查第 1、3 条")
       return planStream()
@@ -339,7 +342,7 @@ test("CLI 流式安排日程由模型追问一次，清空后丢弃未完成的�
   const lines: string[] = []
   t.mock.method(console, "log", (line: string): void => { lines.push(line) })
   const fetch = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     if (request.tool_choice?.type === "none") {
       assert.equal(lastToolResults(request.messages)[0].is_error, true)
       return new Response(startBlock({ type: "text", text: "" }) +
@@ -362,9 +365,9 @@ test("无效计划目标仅返回配对错误，不能转为写入日程", async
   t.mock.property(process, "env", { ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   const schedules = new ScheduleStore(":memory:")
   t.after((): void => schedules.close())
-  const requests: ReturnType<typeof parseRequest>[] = []
+  const requests: ReturnType<typeof parseTurnRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    requests.push(parseRequest(init.body))
+    requests.push(parseTurnRequest(init.body))
     return requests.length === 1
       ? streamedTool("plan_and_execute", { goal: "   " }, "bad-goal")
       : streamedTool("create_schedule", { location: "杭州" })
@@ -400,9 +403,9 @@ test("追问后进入计划，规划和最终回答保留用户补充，不附�
     Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "分析完成" }] }),
     new Response(startBlock({ type: "text", text: "" }) + delta({ type: "text_delta", text: "已查询。" }) + finish("end_turn"), { headers })
   ]
-  const requests: ReturnType<typeof parseRequest>[] = []
+  const requests: ReturnType<typeof parseTurnRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    requests.push(parseRequest(init.body))
+    requests.push(parseTurnRequest(init.body))
     const response = responses.shift()
     assert.ok(response)
     return response
@@ -434,9 +437,9 @@ test("安排日程缺少日期时只开放追问，答复配对后在同一轮�
     streamedTool("create_schedule", { ...partial, ...dates }),
     modelText("已添加日程，杭州培训。")
   ]
-  const requests: ReturnType<typeof parseRequest>[] = []
+  const requests: ReturnType<typeof parseTurnRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    requests.push(parseRequest(init.body))
+    requests.push(parseTurnRequest(init.body))
     const next = responses.shift()
     assert.ok(next)
     return next
@@ -471,9 +474,9 @@ test("日程咨询可主动追问，错误参数交回模型修正，用户取�
     streamedTool("askUserQuestion", { question: "哪类安排？", options }, "ask1"),
     streamedTool("askUserQuestion", { question: "在哪开会？" }, "ask2")
   ]
-  const requests: ReturnType<typeof parseRequest>[] = []
+  const requests: ReturnType<typeof parseTurnRequest>[] = []
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    requests.push(parseRequest(init.body))
+    requests.push(parseTurnRequest(init.body))
     const next = responses.shift()
     assert.ok(next)
     return next

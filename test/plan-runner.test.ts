@@ -4,7 +4,7 @@ import { reply } from "../packages/agent-core/src/agent.ts"
 import { ContextManager, type Message } from "../packages/agent-core/src/context-manager.ts"
 import { LogSession } from "../packages/agent-core/src/logging/session.ts"
 import { analysisPrompt, finalPrompt, plannerPrompt, agentPrompt } from "../packages/agent-core/src/prompts.ts"
-import { lastToolResults, parseAnalysis, parseRequest, parseTaskResults, planToolResponse, type ModelRequest } from "./model-request.ts"
+import { lastToolResults, parseAnalysis, parseTurnRequest, parseTaskResults, planToolResponse, type ModelRequest } from "./model-request.ts"
 
 const messages = [{ role: "user" as const, content: "查第 3 条，分析并汇总。" }]
 function longConversation(): Message[] {
@@ -40,7 +40,7 @@ function mockModel(t: TestContext, respond: (request: ModelRequest, n: number) =
   t.mock.property(process, "env", { ...process.env, ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test" })
   let count = 0
   const fetchModel: typeof fetch = async (_url, init): Promise<Response> =>
-    respond(parseRequest(init?.body), ++count)
+    respond(parseTurnRequest(init?.body), ++count)
   return t.mock.method(globalThis, "fetch", fetchModel)
 }
 
@@ -56,7 +56,7 @@ test("自动规划后只给分析任务传前置结果，分析和最终回答�
       return planToolResponse()
     }
     if (n === 2) {
-      assert.ok(request.system.startsWith(plannerPrompt + "\n\n<system-reminder>"))
+      assert.equal(request.system, plannerPrompt)
       assert.deepEqual(request.messages, plannerHistory(expected))
       assert.deepEqual(request.tools?.map((tool): string => tool.name), ["create_plan"])
       assert.equal(request.tool_choice?.name, "create_plan")
@@ -68,7 +68,7 @@ test("自动规划后只给分析任务传前置结果，分析和最终回答�
     }
     assert.equal(request.tools, undefined)
     if (n <= 6) {
-      assert.ok(request.system.startsWith(analysisPrompt + "\n\n<system-reminder>"))
+      assert.equal(request.system, analysisPrompt)
       assert.equal(request.messages.length, 1)
       assert.doesNotMatch(JSON.stringify(request.messages), /历史问题|历史回答/)
       const context = parseAnalysis(request.messages[0].content)
@@ -76,7 +76,7 @@ test("自动规划后只给分析任务传前置结果，分析和最终回答�
       assert.match(context.inputs[0].result, /^未找到匹配的日程/)
       return n === 6 ? answer("没有记录") : answer("截断", "max_tokens")
     }
-    assert.ok(request.system.startsWith(finalPrompt + "\n\n<system-reminder>"))
+    assert.equal(request.system, finalPrompt)
     assert.equal(request.messages.length, expected.length + 2)
     assert.deepEqual(request.messages.slice(0, expected.length), plannerHistory(expected))
     const result = lastToolResults(request.messages)[0]
@@ -135,7 +135,7 @@ test("计划工具会反馈校验错误，重试也使用完整可用额度，�
     const n = count - 1
     assert.equal(request.max_tokens, 128000)
     if (n <= 4) {
-      assert.ok(request.system.startsWith(plannerPrompt + "\n\n<system-reminder>"))
+      assert.equal(request.system, plannerPrompt)
       assert.equal(request.tool_choice?.name, "create_plan")
       if (n === 1) return planResponse([], "max_tokens")
       if (n === 2) return planResponse([analysis])

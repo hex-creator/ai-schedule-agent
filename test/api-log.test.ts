@@ -11,7 +11,7 @@ import { requestModel } from "../packages/agent-core/src/model.ts"
 import { estimateText } from "../packages/agent-core/src/token-budget.ts"
 import { parseRequest, type ModelRequest } from "./model-request.ts"
 import { ContextValidationError, ModelRequestError } from "../packages/agent-core/src/errors.ts"
-import { withSystemReminder } from "../packages/agent-core/src/system-reminder.ts"
+import { systemReminder } from "../packages/agent-core/src/system-reminder.ts"
 import { agentInput } from "../packages/agent-core/src/agent-input.ts"
 
 const usage = { input_tokens: 12, cache_creation_input_tokens: 5, cache_read_input_tokens: 2, output_tokens: 1 }
@@ -77,7 +77,7 @@ test("每次调用先写请求，随后写响应和用量，最后写本轮及�
     }
     assert.partialDeepStrictEqual(rows[0], {
       stage: "agent_loop", model: "gpt-6-sol", stream: false,
-      body: { system: withSystemReminder(agentInput().system), messages: [{ role: "user", content: "你好，邮箱 [已脱敏]" }], tools: [{ name: "query_schedules" }, { name: "plan_and_execute" }] }
+      body: { system: agentInput().system, messages: [{ role: "user", content: systemReminder() + "\n\n你好，邮箱 [已脱敏]" }], tools: [{ name: "query_schedules" }, { name: "plan_and_execute" }] }
     })
     assert.partialDeepStrictEqual(rows[1], { body: { content: [{ text: "你好" }], usage } })
     assert.partialDeepStrictEqual(rows[2], { usage: { totalTokens: 20, totalInputTokens: 19, complete: true } })

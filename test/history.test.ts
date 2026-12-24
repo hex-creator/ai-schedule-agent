@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { reply } from "../packages/agent-core/src/agent.ts"
 import { ContextManager, type Message } from "../packages/agent-core/src/context-manager.ts"
 import { ContextValidationError } from "../packages/agent-core/src/errors.ts"
-import { lastToolResults, parseRequest } from "./model-request.ts"
+import { lastToolResults, parseTurnRequest } from "./model-request.ts"
 
 function conversation(turns: number): ContextManager {
   const context = new ContextManager()
@@ -46,7 +46,7 @@ test("预算充足时保留超过 10 轮的历史，普通查询保留原文，�
   const expected = structuredClone(messages)
   const call = { type: "tool_use", name: "query_schedules", id: "bad", input: { id: -1 } }
   const fetchModel = t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-    const request = parseRequest(init.body)
+    const request = parseTurnRequest(init.body)
     assert.deepEqual(request.messages.slice(0, expected.length), expected)
     if (request.messages.length === expected.length) return Response.json({ stop_reason: "tool_use", content: [call] })
     assert.equal(request.messages.length, expected.length + 2)

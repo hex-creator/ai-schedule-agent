@@ -8,7 +8,6 @@ import { ContextBudgetError } from "../packages/agent-core/src/errors.ts"
 import { LogSession } from "../packages/agent-core/src/logging/session.ts"
 import { compactionPrompt, summaryRules } from "../packages/agent-core/src/prompts.ts"
 import { agentInput } from "../packages/agent-core/src/agent-input.ts"
-import { withSystemReminder } from "../packages/agent-core/src/system-reminder.ts"
 import { estimateInput } from "../packages/agent-core/src/token-budget.ts"
 import { parseRequest } from "./model-request.ts"
 
@@ -41,15 +40,16 @@ test("主请求显示压缩前后占用，空闲时只计算下轮对话所需�
   })
   const promptInput = agentInput()
   const config = { turn, signal: new AbortController().signal, stage: "agent_loop", ...promptInput } as const
-  await context.request([question], config)
+  const current = context.userMessage(question.content)
+  await context.request([current], config)
   const history = [
     { role: "user", content: "以下是截至第 1 轮的历史参考资料。" },
     { role: "assistant", content: JSON.stringify(summary) }
   ] as const
-  const prompt = { ...promptInput, system: withSystemReminder(promptInput.system + "\n" + summaryRules) }
+  const prompt = { ...promptInput, system: promptInput.system + "\n" + summaryRules }
   assert.deepEqual(values, [
-    estimateInput(messages, { ...promptInput, system: withSystemReminder(promptInput.system) }) / capacity,
-    estimateInput([...history, question], prompt) / capacity
+    estimateInput([...messages.slice(0, -1), current], promptInput) / capacity,
+    estimateInput([...history, current], prompt) / capacity
   ])
   context.reportRetainedUsage(promptInput, "完成")
   assert.equal(values.at(-1), estimateInput([...history, question, { role: "assistant", content: "完成" }], prompt) / capacity)

@@ -24,7 +24,3 @@ export function systemReminder(now: Date = new Date(), directory = workingDirect
   }
   return [...lines, "</system-reminder>"].join("\n")
 }
-
-export function withSystemReminder(system: string): string {
-  return system + "\n\n" + systemReminder()
-}

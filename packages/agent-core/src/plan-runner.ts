@@ -67,7 +67,7 @@ export async function runPlan(
   const results = await executePlan(plan, async (task, inputs, active, attempt): Promise<string> => {
     if (task.type === "tool") return querySchedules(schedules, task.input, active)
     const context = { goal: plan.goal, instruction: task.instruction, inputs }
-    const response = await request([{ role: "user", content: JSON.stringify(context) }], {
+    const response = await request([main.userMessage(JSON.stringify(context))], {
       signal: active,
       turn, stage: "analysis", taskId: task.id, attempt: attempt + 1,
       system: analysisPrompt

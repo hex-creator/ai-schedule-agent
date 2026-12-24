@@ -1,6 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { AgentError, ConfigurationError, ModelOutputLimitError, ModelRequestError, ModelResponseError } from "./errors.ts"
-import { withSystemReminder } from "./system-reminder.ts"
 import { readModelStream } from "./model-stream.ts"
 import { estimateInput, getModelLimits, inputLimit, outputLimit, type ModelPrompt } from "./token-budget.ts"
 import type { CallInfo, TurnLog } from "./logging/session.ts"
@@ -46,8 +45,7 @@ export async function requestModel(messages: Anthropic.MessageParam[], config: M
     throw new ConfigurationError("请设置 ANTHROPIC_MODEL 和 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。")
   }
 
-  const system = config.stage === "simulator" || config.stage === "judge" ? config.system : withSystemReminder(config.system)
-  const estimatedInputTokens = estimateInput(messages, { ...config, system })
+  const estimatedInputTokens = estimateInput(messages, config)
   const limits = getModelLimits(ANTHROPIC_MODEL)
   const inputLimitTokens = inputLimit(limits)
   if (estimatedInputTokens > inputLimitTokens && config.turn.contextBudget) {
@@ -65,7 +63,7 @@ export async function requestModel(messages: Anthropic.MessageParam[], config: M
   const params = {
     model: ANTHROPIC_MODEL,
     max_tokens: outputLimitTokens,
-    system,
+    system: config.system,
     tools: config.tools,
     tool_choice: config.toolChoice,
     output_config: config.outputConfig,

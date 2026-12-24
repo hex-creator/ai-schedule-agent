@@ -64,3 +64,19 @@ const analysisSchema = { properties: { goal: text, instruction: text, inputs: ta
 
 export const parseTaskResults = jsonParser<typeof taskResultsSchema>(taskResultsSchema)
 export const parseAnalysis = jsonParser<typeof analysisSchema>(analysisSchema)
+
+export function parseTurnRequest(source: unknown): ModelRequest {
+  const request = parseRequest(source)
+  assert.doesNotMatch(request.system, /<system-reminder>/)
+  if (request.output_config) {
+    assert.doesNotMatch(JSON.stringify(request.messages), /<system-reminder>/)
+    return request
+  }
+  const question = request.messages.findLast((message): boolean =>
+    message.role === "user" && typeof message.content === "string")
+  assert.ok(question && typeof question.content === "string")
+  assert.match(question.content, /^<system-reminder>\n/)
+  question.content = question.content.replace(/^<system-reminder>[\s\S]*?<\/system-reminder>\n\n/, "")
+  assert.doesNotMatch(JSON.stringify(request.messages), /<system-reminder>/)
+  return request
+}

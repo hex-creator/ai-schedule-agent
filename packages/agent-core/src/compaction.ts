@@ -8,8 +8,8 @@ import { readAnswer, requestModel, type ModelConfig, type ModelResponse, type St
 import { compactionPrompt, summaryRules } from "./prompts.ts"
 import { withRetries } from "./scheduler.ts"
 import { parseSummary, summaryMessages, summarySchema, type Checkpoint } from "./summary.ts"
-import { withSystemReminder } from "./system-reminder.ts"
-import { type ModelPrompt, estimateInput, estimateMessage, estimateText, getModelLimits, inputLimit, thresholds } from "./token-budget.ts"
+import { systemReminder } from "./system-reminder.ts"
+import { estimateInput, estimateMessage, estimateText, getModelLimits, inputLimit, thresholds } from "./token-budget.ts"
 
 type Batch = { through: number, messages: Message[], removedTokens: number }
 type BatchResult = { checkpoint: Checkpoint, saved: number }
@@ -38,10 +38,6 @@ const compactionInput = {
   outputConfig: { format: { type: "json_schema" as const, schema: summarySchema } }
 }
 
-function estimateAgentInput(messages: readonly Anthropic.MessageParam[], prompt: ModelPrompt): number {
-  return estimateInput(messages, { ...prompt, system: withSystemReminder(prompt.system) })
-}
-
 function digest(history: readonly Message[], through: number): string {
   const hash = createHash("sha256")
   for (let i = 0; i < through * 2; i++) hash.update(JSON.stringify(history[i]))
@@ -55,7 +51,7 @@ function batchFor(
   const previousSummary = previous?.summary ?? null
   const { triggerTokens } = thresholds(limits)
   const turns: { turn: number, user: string, assistant: string }[] = []
-  let cost = estimateAgentInput([{ role: "user", content: JSON.stringify({ previousSummary, turns }) }], compactionInput)
+  let cost = estimateInput([{ role: "user", content: JSON.stringify({ previousSummary, turns }) }], compactionInput)
   let removedTokens = 0
   for (let i = start * 2; i < history.length; i += 2) {
     const user = history[i]
@@ -69,7 +65,7 @@ function batchFor(
     if (removedTokens >= reduction) break
   }
   const messages: Message[] = [{ role: "user", content: JSON.stringify({ previousSummary, turns }) }]
-  const input = estimateAgentInput(messages, compactionInput)
+  const input = estimateInput(messages, compactionInput)
   if (input > inputLimit(limits)) throw new ContextBudgetError("单轮历史与已有摘要超出压缩预算，请缩小输入范围。")
   return { through: start + turns.length, messages, removedTokens }
 }
@@ -166,7 +162,7 @@ export class HistoryContext {
 
   protected retainedTokens(prompt: Prompt, current: Message[]): number {
     const { messages, system } = this.prepare(current, prompt.system)
-    return messages.length ? estimateAgentInput(messages, { ...prompt, system }) : 0
+    return messages.length ? estimateInput(messages, { ...prompt, system }) : 0
   }
 
   async compactAll(prompt: Prompt, signal: AbortSignal): Promise<Compression | undefined> {
@@ -181,12 +177,17 @@ export class HistoryContext {
 
 export class MainContext extends HistoryContext {
   readonly question: Message
+  private readonly reminder = systemReminder()
   private firstRequest = true
   private failed = false
 
   constructor(messages: readonly Message[], session: LogSession, turn: TurnLog, output?: StreamOutput) {
     super(messages.slice(0, -1), session, turn, output)
     this.question = { role: "user", content: messages[messages.length - 1].content }
+  }
+
+  userMessage(content: string): Message {
+    return { role: "user", content: this.reminder + "\n\n" + content }
   }
 
   reportRetainedUsage(prompt: Prompt, answer?: string): void {
@@ -200,9 +201,9 @@ export class MainContext extends HistoryContext {
   async request(current: Anthropic.MessageParam[], config: ModelConfig): Promise<ModelResponse> {
     config.signal.throwIfAborted()
     const limit = inputLimit(this.limits)
-    const fixed = estimateAgentInput(current, config)
+    const fixed = estimateInput(current, config)
     let input = this.prepare(current, config.system)
-    const estimate = estimateAgentInput(input.messages, { ...config, system: input.system })
+    const estimate = estimateInput(input.messages, { ...config, system: input.system })
     this.output?.contextUsage?.(estimate / this.limits.contextWindow)
     const trigger = this.firstRequest && estimate >= this.stats.triggerTokens
     this.firstRequest = false
@@ -210,7 +211,7 @@ export class MainContext extends HistoryContext {
       const result = await this.compact(estimate, Math.min(limit, this.stats.targetTokens), config)
       this.failed = result.failureCode !== undefined
       input = this.prepare(current, config.system)
-      this.output?.contextUsage?.(estimateAgentInput(input.messages, { ...config, system: input.system }) / this.limits.contextWindow)
+      this.output?.contextUsage?.(estimateInput(input.messages, { ...config, system: input.system }) / this.limits.contextWindow)
     }
     if (config.stage === "planner") this.output?.modelStart?.()
     return requestModel(input.messages, { ...config, system: input.system })
