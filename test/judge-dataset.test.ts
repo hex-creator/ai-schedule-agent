@@ -5,8 +5,8 @@ import { EvaluationDatasetError } from "../packages/agent-core/src/errors.ts"
 
 test("裁判数据集只接受四个必填字段和可选的初始日程和授权配置", (): void => {
   const { cases } = loadDataset()
-  assert.equal(cases.length, 15)
-  assert.deepEqual(cases.filter((item): boolean => Boolean(item.seed)).map((item): string => item.id), ["schedule-010", "schedule-012", "schedule-014", "schedule-015"])
+  assert.equal(cases.length, 28)
+  assert.deepEqual(cases.filter((item): boolean => Boolean(item.seed)).map((item): string => item.id), ["schedule-010", "schedule-012", "schedule-014", "schedule-015", "schedule-026", "schedule-027", "schedule-028"])
   const item = cases[0]
   const first = JSON.stringify(item)
   assert.deepEqual(parseDataset(first), [item])

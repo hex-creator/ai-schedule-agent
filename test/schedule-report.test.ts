@@ -21,7 +21,7 @@ function sample(id: string, status: Status, iteration = 1): Trial {
   }
 }
 
-test("命令行默认 45 次串行，可指定案例、重复和并发，错误配置不启动模型", async (): Promise<void> => {
+test("命令行默认 84 次串行，可指定案例、重复和并发，错误配置不启动模型", async (): Promise<void> => {
   const defaults = optionsFor([])
   const signal = new AbortController().signal
   let active = 0
@@ -34,9 +34,9 @@ test("命令行默认 45 次串行，可指定案例、重复和并发，错误�
     return sample(scenario.id, iteration === 1 ? "error" : "pass", iteration)
   }
   const all = await batch(cases, defaults, signal, mockRun)
-  assert.equal(all.length, 45)
+  assert.equal(all.length, 84)
   assert.equal(peak, 1)
-  assert.equal(summarize(all).counts.error, 15)
+  assert.equal(summarize(all).counts.error, 28)
   const opts = optionsFor(["--case", "schedule-002,schedule-010", "--case", "schedule-011", "--repeat", "1", "--concurrency", "2"])
   const results = await batch(selectCases(cases, opts.ids), opts, signal, mockRun)
   assert.deepEqual(results.map((trial): string => trial.id), ["schedule-002", "schedule-010", "schedule-011"])

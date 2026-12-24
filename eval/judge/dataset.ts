@@ -2,9 +2,9 @@ import { Ajv } from "ajv"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { EvaluationConfigError, EvaluationDatasetError } from "@schedule/agent-core/errors"
-import { conflictApproval, type ConflictApproval, form, text, validateDates, type ScheduleData } from "../fixture.ts"
+import { conflictApproval, type ConflictApproval, form, text, multiFixture, type MultiFixture, parseFixture, validateFixture, type ScheduleData } from "../fixture.ts"
 
-export type JudgeCase = {
+export type JudgeCase = MultiFixture & {
   id: string
   name: string
   message: string
@@ -16,18 +16,18 @@ export type JudgeCase = {
 const validate = new Ajv({ ownProperties: true }).compile<JudgeCase>({
   type: "object", required: ["id", "name", "message", "userProfile"], additionalProperties: false,
   properties: {
-    id: { type: "string", pattern: "^schedule-[0-9]{3}$" }, name: text, message: text, userProfile: text, conflictApproval, seed: form
+    id: { type: "string", pattern: "^schedule-[0-9]{3}$" }, name: text, message: text, userProfile: text, ...multiFixture, conflictApproval, seed: form
   }
 })
 
-export function parseDataset(source: string): JudgeCase[] {
+export function parseDataset(source: string, today = new Date()): JudgeCase[] {
   const cases = new Map<string, JudgeCase>()
   for (const [index, line] of source.split(/\r?\n/).entries()) {
     if (!line.trim()) continue
     const prefix = "judge.jsonl 第 " + (index + 1) + " 行"
     let data: unknown
     try {
-      data = JSON.parse(line)
+      data = parseFixture(line, today)
     } catch (cause) {
       throw new EvaluationDatasetError(prefix + "不是合法的 JSON。", { cause })
     }
@@ -36,7 +36,7 @@ export function parseDataset(source: string): JudgeCase[] {
       throw new EvaluationDatasetError(prefix + "字段 " + issue?.instancePath + " 不符合规则 " + issue?.keyword + "。")
     }
     if (cases.has(data.id)) throw new EvaluationDatasetError(prefix + "编号重复。")
-    if (data.seed) validateDates(data.seed, prefix)
+    validateFixture(data, prefix)
     cases.set(data.id, data)
   }
   if (!cases.size) throw new EvaluationDatasetError("裁判评测集为空。")

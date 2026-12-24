@@ -1,11 +1,11 @@
 import type { TestContext } from "node:test"
 import { parseRequest, type ModelRequest } from "./model-request.ts"
 
-export function stream(name: string, params?: object): Response {
+export function stream(name: string, params?: object, id = name): Response {
   function event(type: string, values: object = {}): string {
     return `event: ${type}\ndata: ${JSON.stringify({ type, ...values })}\n\n`
   }
-  const block = params ? { type: "tool_use", name, id: name, input: {} } : { type: "text", text: "" }
+  const block = params ? { type: "tool_use", name, id, input: {} } : { type: "text", text: "" }
   const delta = params ? { type: "input_json_delta", partial_json: JSON.stringify(params) } : { type: "text_delta", text: name }
   return new Response(event("message_start", { message: { role: "assistant", content: [], usage: {
     input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0

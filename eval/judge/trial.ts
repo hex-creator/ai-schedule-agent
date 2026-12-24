@@ -34,6 +34,7 @@ export async function runTrial(
   let errorCode: string | undefined
   try {
     await withSchedules<void>(scenario.seed, async (schedules, auditor, original): Promise<void> => {
+      session.prepare(scenario, auditor)
       initial = original
       let input = scenario.message
       try {
@@ -61,7 +62,7 @@ export async function runTrial(
         actual = auditor.find()
       }
     })
-    session.checkApproval()
+    session.checkOutcome(actual)
     if (reasons.length || session.violations.size) status = "fail"
   } catch (cause) {
     signal.throwIfAborted()

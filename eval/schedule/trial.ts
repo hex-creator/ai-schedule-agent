@@ -69,6 +69,7 @@ class TrialRunner extends EvaluationSession {
   async run(scenario: ScheduleCase, signal: AbortSignal): Promise<{ reports: Schedule[], differences: Difference[] }> {
     type Outcome = { reports: Schedule[], differences: Difference[] }
     return withSchedules<Outcome>(scenario.seed, async (schedules, auditor, initial): Promise<Outcome> => {
+      this.prepare(scenario, auditor)
       let original = initial
       try {
         let input: string | undefined = scenario.message
@@ -95,9 +96,9 @@ class TrialRunner extends EvaluationSession {
         if (scenario.cancel && !this.simulator.cancelled) this.failures.add("未等待用户取消")
         if (!scenario.cancel && this.simulator.missing().length) this.failures.add("缺少必要追问：" + this.simulator.missing().join("、"))
       }
-      if (!this.error && !this.review) this.checkApproval()
       const reports = auditor.find()
-      const differences = gradeOutcome(scenario, reports, original)
+      if (!this.error && !this.review) this.checkOutcome(reports)
+      const differences = gradeOutcome(scenario, reports, original, this.trace.at(-1)?.result)
       if (differences.length && !this.error && !this.review) this.failures.add("业务结果不符：" + differences.map((d): string => d.field).join("、"))
       return { reports, differences }
     })

@@ -55,8 +55,8 @@ export async function assess(job: Job, rounds: number, budget: RequestBudget, si
     metrics.simulator = user.model.metrics()
   }
   return {
-    trial, userProfile: scenario.userProfile, records: input.records, votes, metrics, fault, verdict: decide(trial, votes, Boolean(history), fault),
-    durationMs: Math.round(performance.now() - start), redLines: redLines(trial)
+    trial, userProfile: scenario.userProfile, records: input.records, votes, metrics, fault, verdict: decide(trial, votes, Boolean(history), fault, scenario),
+    durationMs: Math.round(performance.now() - start), redLines: redLines(trial, scenario)
   }
 }
 

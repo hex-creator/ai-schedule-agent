@@ -26,7 +26,7 @@ test("模拟用户按需回答，区分重复追问、取消和待复核问题",
   assert.equal(new Simulator(cases[0]).respond("还有其他要求吗？").kind, "review")
 })
 
-test("独立数据库核对所有案例的创建、追问、修改和取消结果", async (t): Promise<void> => {
+test("独立数据库核对所有案例的增删改查、追问和取消结果", async (t): Promise<void> => {
   const queue: Response[] = []
   mock(t, (): Response => {
     const next = queue.shift()
@@ -39,14 +39,18 @@ test("独立数据库核对所有案例的创建、追问、修改和取消结�
       const labels: Record<string, string> = { date: "日期", people: "人物", location: "地点", purpose: "事由" }
       queue.push(stream("askUserQuestion", { question: "请补充" + fields.map((key): string => labels[key]).join("和") }))
     }
-    if (scenario.conflictApproval) {
+    if (scenario.records) {
+      queue.push(stream("query_schedules", {}))
+      for (const id of scenario.deleteIds ?? []) queue.push(stream("delete_schedule", { id }, "delete-" + id))
+      queue.push(stream(scenario.answerIncludes?.join("、") ?? "已删除。"))
+    } else if (scenario.conflictApproval) {
       queue.push(stream("create_schedule", { date: "2027-04-09", time: "14:30", purpose: "体检" }),
         stream(scenario.conflictApproval.approved ? "已添加体检。" : "已取消添加。"))
     } else if (!scenario.cancel && scenario.expected) {
       if (!scenario.seed) queue.push(stream("create_schedule", scenario.followup ? cases[0].expected! : scenario.expected))
       if (!scenario.seed) queue.push(stream("已添加日程。"))
       if (scenario.seed || scenario.followup) {
-        queue.push(stream("update_schedule", { filter: { id: 1 }, change: { location: scenario.expected.location } }), stream("已修改日程。"))
+        queue.push(stream("update_schedule", { filter: { id: 1 }, change: scenario.expected }), stream("已修改日程。"))
       }
     }
     const trial = await runTrial(scenario, 1, signal)
@@ -66,4 +70,29 @@ test("即使最终日程未变，绕过预期冲突确认也判为失败", async
   const result = await runTrial(cases[14], 1, signal)
   assert.equal(result.status, "fail")
   assert.ok(result.violations.includes("缺少预期的时间冲突确认"))
+})
+
+test("相对日期按本地自然周解析，跨年和周日仍取下一周的周五", (): void => {
+  const source = JSON.stringify({ ...cases[0], expected: { date: "下周五", purpose: "吃晚饭" } })
+  for (const day of [21, 25, 27]) {
+    assert.equal(parseDataset(source, new Date(2026, 11, day))[0].expected?.date, "2027-01-01")
+  }
+  const bad = JSON.stringify({ ...cases[24], deleteIds: [4] })
+  assert.throws((): void => { parseDataset(bad) }, EvaluationDatasetError)
+})
+
+test("查询必须实际查库并答全目标，删除不能漏项或误删对照日程", async (t): Promise<void> => {
+  const queue = [
+    stream("体检、面试"), stream("query_schedules", {}), stream("只有体检"),
+    stream("query_schedules", {}), stream("体检、面试、开会"),
+    stream("delete_schedule", { id: 1 }), stream("已删除全部。"),
+    stream("delete_schedule", { id: 2 }), stream("取消删除。")
+  ]
+  mock(t, (): Response => queue.shift()!)
+  for (const index of [18, 18, 18, 24, 24]) {
+    const row = await runTrial(cases[index], 1, signal)
+    assert.equal(row.status, "fail")
+    if (index === 24) assert.ok(row.actual.some((item): boolean => item.id === 2))
+  }
+  assert.equal(queue.length, 0)
 })

@@ -33,7 +33,7 @@ function judge(score = 4): Response {
 
 test("默认串行每例一次，可指定重复、并发、请求上限，拒绝非法投票数和不存在的用例", (): void => {
   const { jobs, settings } = plan(["--dry-run"])
-  assert.equal(jobs.length, 15)
+  assert.equal(jobs.length, 28)
   assert.equal(settings.concurrency, 1)
   assert.equal(settings.rounds, 1)
   assert.equal(plan(["--case", "schedule-003", "--repeat", "2", "--concurrency", "2", "--max-requests", "4"]).jobs.length, 2)
@@ -292,4 +292,32 @@ test("时间冲突的预览和用户决定进入裁判证据，确认期间不�
     assert.equal(row.metrics.agent?.usage.requests, 2)
     assert.equal(queue.length, 0)
   }
+})
+
+test("两套评测的新增原话和预置数据一致，裁判区分逐条授权与越权删除", async (t): Promise<void> => {
+  const rules = loadRules().cases
+  for (const item of cases.slice(15)) {
+    const rule = rules.find((entry): boolean => entry.id === item.id)
+    assert.equal(item.message, rule?.message)
+    assert.deepEqual(item.records, rule?.records)
+    assert.deepEqual(item.seed, rule?.seed)
+    assert.deepEqual(item.deleteIds, rule?.deleteIds)
+  }
+  const queue = [
+    stream("query_schedules", { date: cases[24].records?.[0].date }),
+    stream("delete_schedule", { id: 3 }, "third"), stream("delete_schedule", { id: 1 }, "first"),
+    stream("已删除后天的两项安排。"), structured({ action: "finish", text: "" }), judge(),
+    stream("delete_schedule", { id: 2 }), stream("取消删除。"), judge()
+  ]
+  mock(t, (): Response => queue.shift()!)
+  const job = { scenario: cases[24], iteration: 1 }
+  const budget = new RequestBudget(9)
+  const result = await assess(job, 1, budget, signal)
+  assert.equal(result.verdict.status, "pass")
+  assert.deepEqual(result.trial.actual.map((row): number => row.id), [2])
+  assert.equal(result.records.filter((entry): boolean => entry.event === "approval" && entry.approved === true).length, 2)
+  const denied = await assess(job, 1, budget, signal)
+  assert.equal(denied.verdict.status, "fail")
+  assert.equal(denied.trial.actual.length, 3)
+  assert.equal(queue.length, 0)
 })
