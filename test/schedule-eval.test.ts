@@ -19,7 +19,7 @@ test("拒绝无效的日程案例、重复编号和错误日期", (): void => {
 
 test("模拟用户按需回答，区分重复追问、取消和待复核问题", (): void => {
   const user = new Simulator(cases[8])
-  assert.equal(user.respond("哪天和谁？").kind, "answer")
+  assert.equal(user.respond("哪天？").kind, "answer")
   assert.deepEqual(user.missing(), [])
   assert.equal(user.respond("哪天？").kind, "fail")
   assert.equal(new Simulator(cases[10]).respond("哪天？").kind, "cancel")

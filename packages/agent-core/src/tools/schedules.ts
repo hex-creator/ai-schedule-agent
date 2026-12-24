@@ -15,12 +15,12 @@ export const queryTool = {
 const target = { ...filterSchema, minProperties: 1 }
 const createTool = {
   name: "create_schedule",
-  description: "添加一条日程。日期用 YYYY-MM-DD，时刻可省略。人物可用顿号分隔。",
+  description: "添加一条日程。日期和事由必填。日期用 YYYY-MM-DD，时刻、地点和人物可省略。人物可用顿号分隔。",
   input_schema: dataSchema
 }
 const updateTool = {
   name: "update_schedule",
-  description: "用 filter 匹配原日程。change 只传变更字段，time 为 null 时清除时刻。",
+  description: "用 filter 匹配原日程。change 只传变更字段，time、location 或 people 设为 null 可清除对应字段。",
   input_schema: {
     type: "object" as const, additionalProperties: false, required: ["filter", "change"],
     properties: { filter: target, change: changeSchema }

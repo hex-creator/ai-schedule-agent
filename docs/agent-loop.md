@@ -19,9 +19,9 @@
 
 ## 日程工具
 
-- `create_schedule` 接收 `date`、`location`、`people`、`purpose` 和可选的 `time`。日期用 YYYY-MM-DD。时刻用 HH:mm 或早上、中午、下午、晚上。人物用字符串表示。
+- `create_schedule` 要求提供 `date` 和 `purpose`。`location`、`people` 和 `time` 可省略。日期用 YYYY-MM-DD。时刻用 HH:mm 或早上、中午、下午、晚上。人物用字符串表示。
 - `query_schedules` 接收可选的编号 `id`、日期、时刻、地点、人物和事由。日期范围 `from` 和 `to` 包含边界。`time` 按原值匹配。用 `fromTime` 和 `toTime` 筛选每天的具体时刻，包含边界，不推算仅有日期或时段的日程。地点、人物和事由按子串匹配。所有条件同时生效。空对象查询全部。
-- `update_schedule` 用 `filter` 指定原日程，用 `change` 指定变更字段。将 `time` 设为 null 可清除时刻。
+- `update_schedule` 用 `filter` 指定原日程，用 `change` 指定变更字段。将 `time`、`location` 或 `people` 设为 null 可清除对应字段。
 - `delete_schedule` 直接接收筛选条件。用户确认后，程序核对编号和版本再删除。
 
 修改和删除都要求至少一个筛选条件。匹配多条时，工具返回候选日程，助手请用户选择一条。取消追问不写入数据库。清空对话不删除已保存日程。

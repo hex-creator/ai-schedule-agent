@@ -78,3 +78,24 @@ test("共享日程库支持按日期和具体时刻组合查询，不推算未�
     second.close()
   }
 })
+
+test("只填日期和事由即可保存，地点和人物可分别补充或清除", async (t): Promise<void> => {
+  const store = new ScheduleStore(":memory:")
+  t.after((): void => store.close())
+  const signal = new AbortController().signal
+  const minimal = { date: data.date, purpose: data.purpose }
+  const created = await writeSchedule(store, "create_schedule", minimal, signal)
+  assert.equal(created, "已添加日程 #1 · " + data.date + " · " + data.purpose)
+  assert.deepEqual(store.find(), [{ ...minimal, id: 1, revision: 1 }])
+  const filter = { id: 1 }
+  const change = async (fields: object): Promise<string> =>
+    writeSchedule(store, "update_schedule", { filter, change: fields }, signal)
+  await change({ people: data.people })
+  await change({ location: data.location })
+  assert.deepEqual(store.find({ people: "张三" }), [{ ...data, id: 1, revision: 3 }])
+  await change({ location: null })
+  assert.equal(store.find()[0].people, data.people)
+  await change({ people: null })
+  assert.deepEqual(store.find(), [{ ...minimal, id: 1, revision: 5 }])
+  assert.throws((): void => { store.create({ purpose: data.purpose }) }, ScheduleValidationError)
+})

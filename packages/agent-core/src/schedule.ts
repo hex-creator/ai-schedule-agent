@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url"
 import { Ajv } from "ajv"
 import { AgentError, ScheduleConflictError, ScheduleStorageError, ScheduleValidationError } from "./errors.ts"
 
-export type ScheduleData = { date: string, time?: string, location: string, people: string, purpose: string }
+export type ScheduleData = { date: string, time?: string, location?: string, people?: string, purpose: string }
 export type Schedule = ScheduleData & { id: number, revision: number }
 export type { Filter }
-export type Change = Partial<Omit<ScheduleData, "time">> & { time?: string | null }
+export type Change = Partial<Pick<ScheduleData, "date" | "purpose">> & { time?: string | null, location?: string | null, people?: string | null }
 
 const date = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
 const clock = "([01][0-9]|2[0-3]):[0-5][0-9]"
@@ -18,7 +18,7 @@ const time = { type: "string", pattern: `^(早上|中午|下午|晚上|${clock})
 const text = { type: "string", pattern: "\\S" }
 const fields = { date, time, location: text, people: text, purpose: text }
 export const dataSchema = {
-  type: "object" as const, properties: fields, required: ["date", "location", "people", "purpose"], additionalProperties: false
+  type: "object" as const, properties: fields, required: ["date", "purpose"], additionalProperties: false
 }
 export const filterSchema = {
   type: "object" as const, additionalProperties: false,
@@ -27,9 +27,10 @@ export const filterSchema = {
     fromTime: preciseTime, toTime: preciseTime
   }
 }
+const clearableText = { anyOf: [text, { type: "null" }] }
 export const changeSchema = {
   type: "object" as const, additionalProperties: false, minProperties: 1,
-  properties: { ...fields, time: { anyOf: [time, { type: "null" }] } }
+  properties: { ...fields, location: clearableText, people: clearableText, time: { anyOf: [time, { type: "null" }] } }
 }
 
 const ajv = new Ajv({ ownProperties: true })
@@ -54,9 +55,12 @@ export function validQuery(value: unknown): value is Filter {
 
 function normalize(value: unknown): ScheduleData {
   if (!validData(value) || !validDate(value.date)) {
-    throw new ScheduleValidationError("请核对日期、地点、人物和事由。时刻可省略，或填写早上、中午、下午、晚上、HH:mm。")
+    throw new ScheduleValidationError("日期和事由必填。地点和人物可省略，填写时不能留空。时刻可省略，或填写早上、中午、下午、晚上、HH:mm。")
   }
-  return { ...value, location: value.location.trim(), people: value.people.trim(), purpose: value.purpose.trim() }
+  const data = { ...value, purpose: value.purpose.trim() }
+  if (data.location) data.location = data.location.trim()
+  if (data.people) data.people = data.people.trim()
+  return data
 }
 
 function storage<T>(operation: () => T): T {
@@ -126,6 +130,8 @@ export class ScheduleStore {
         CASE time WHEN '早上' THEN '06:00' WHEN '中午' THEN '12:00' WHEN '下午' THEN '14:00' WHEN '晚上' THEN '18:00' ELSE time END, id`)
         .all(...values).map((row): Schedule => {
           if (row.time === null) delete row.time
+          if (row.location === "") delete row.location
+          if (row.people === "") delete row.people
           if (!validRow(row)) throw new ScheduleStorageError("日程记录无效。")
           return { ...row }
         })
@@ -137,7 +143,7 @@ export class ScheduleStore {
     const { date, time, location, people, purpose } = data
     const result = storage<number>((): number => Number(this.db.prepare(
       "INSERT INTO schedules(date,time,location,people,purpose) VALUES(?,?,?,?,?)"
-    ).run(date, time ?? null, location, people, purpose).lastInsertRowid))
+    ).run(date, time ?? null, location ?? "", people ?? "", purpose).lastInsertRowid))
     return { ...data, id: result, revision: 1 }
   }
 
@@ -145,12 +151,14 @@ export class ScheduleStore {
     if (!validChange(change)) throw new ScheduleValidationError("请提供需要修改的字段。")
     const { id, revision, ...original } = current
     const merged = { ...original, ...change }
-    if (merged.time === null) delete merged.time
+    for (const field of ["time", "location", "people"] as const) {
+      if (merged[field] === null) delete merged[field]
+    }
     const data = normalize(merged)
     const { date, time, location, people, purpose } = data
     const result = storage<number | bigint>((): number | bigint => this.db.prepare(
       "UPDATE schedules SET date=?,time=?,location=?,people=?,purpose=?,revision=revision+1 WHERE id=? AND revision=?"
-    ).run(date, time ?? null, location, people, purpose, id, revision).changes)
+    ).run(date, time ?? null, location ?? "", people ?? "", purpose, id, revision).changes)
     if (!result) throw new ScheduleConflictError("日程已变化，请重新查询后修改。")
     return { ...data, id, revision: revision + 1 }
   }
