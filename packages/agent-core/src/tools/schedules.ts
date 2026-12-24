@@ -1,3 +1,4 @@
+import type { PendingApprovals } from "./pending-approval.ts"
 import { Ajv } from "ajv"
 import type Anthropic from "@anthropic-ai/sdk"
 import { ScheduleNotFoundError, ScheduleValidationError, ToolCallError } from "../errors.ts"
@@ -44,39 +45,8 @@ export function querySchedules(store: ScheduleStore, input: unknown, signal: Abo
   return store.find(input).map(format).join("\n") || "未找到匹配的日程。"
 }
 
-export class PendingDeletion {
-  private readonly queue: { preview: string, approved: () => string }[] = []
-
-  get preview(): string | undefined {
-    const first = this.queue[0]
-    return first && first.preview + "\n请单独回复“确认删除”或“取消删除”。"
-  }
-
-  defer(preview: string, approved: () => string): string {
-    this.queue.push({ preview, approved })
-    return "已加入待确认队列，尚未删除。程序会逐条显示确认提示。"
-  }
-
-  clear(): void {
-    this.queue.length = 0
-  }
-
-  consume(content: string): string | undefined {
-    const text = content.trim()
-    const cancel = text === "取消删除" || (this.queue.length && /^(取消|不要|不删除|否)$/.test(text))
-    if (text !== "确认删除" && !cancel) {
-      this.clear()
-      return
-    }
-    const next = this.queue.shift()
-    if (!next) return "没有待确认的删除操作。"
-    const result = cancel ? "已取消删除。" : next.approved()
-    return this.preview ? result + "\n" + this.preview : result
-  }
-}
-
 export async function writeSchedule(
-  store: ScheduleStore, name: string, input: unknown, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingDeletion
+  store: ScheduleStore, name: string, input: unknown, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingApprovals
 ): Promise<string> {
   signal.throwIfAborted()
   if (name === createTool.name) return "已添加日程 " + format(store.create(input))
@@ -103,7 +73,7 @@ export async function writeSchedule(
     prepare(): Approval {
       const preview = "确认删除以下日程？\n" + format(item)
       return {
-        defer: pending && ((approved): string => pending.defer(preview, approved)),
+        defer: pending && ((operation): string => pending.defer("删除", operation)),
         preview, label: "确认删除", cancelMessage: "已取消删除。",
         execute(): string {
           store.delete(item)
@@ -128,7 +98,7 @@ export class TurnWrites {
   private readonly ids = new Map<string, string>()
 
   async execute(
-    store: ScheduleStore, call: Anthropic.ToolUseBlock, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingDeletion
+    store: ScheduleStore, call: Anthropic.ToolUseBlock, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingApprovals
   ): Promise<string> {
     signal.throwIfAborted()
     const key = writeKey(call.name, call.input)

@@ -12,7 +12,8 @@ import { ScheduleStore } from "./schedule.ts"
 import { readAnswer, type StreamOutput } from "./model.ts"
 import { executePlanTool, planAndExecuteTool, validatePlanGoal } from "./tools/plan-and-execute.ts"
 import { askUserQuestion, questionTool, type AskUserQuestion } from "./tools/ask-user-question.ts"
-import { type PendingDeletion, queryTool, querySchedules, TurnWrites } from "./tools/schedules.ts"
+import type { PendingApprovals } from "./tools/pending-approval.ts"
+import { queryTool, querySchedules, TurnWrites } from "./tools/schedules.ts"
 
 export type { Message } from "./context-manager.ts"
 
@@ -66,7 +67,7 @@ export async function reply(
   session: LogSession = defaultSession,
   schedules: ScheduleStore = schedulesFor(session),
   turnId?: string,
-  pending?: PendingDeletion
+  pending?: PendingApprovals
 ): Promise<string> {
   const signal = output?.signal ?? new AbortController().signal
   const turn = session.startTurn(turnId)
@@ -96,7 +97,7 @@ export async function reply(
 }
 
 async function runAgentLoop(
-  context: MainContext, schedules: ScheduleStore, signal: AbortSignal, output?: StreamOutput, pending?: PendingDeletion
+  context: MainContext, schedules: ScheduleStore, signal: AbortSignal, output?: StreamOutput, pending?: PendingApprovals
 ): Promise<string> {
   const { question } = context
   const loop = new AgentLoopContext([question])

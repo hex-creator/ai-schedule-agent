@@ -7,9 +7,9 @@ export type Approval = {
   preview: string
   label: string
   cancelMessage: string
-  execute(): string
+  execute(): string | Approval
   dispose?(): void
-  defer?(approved: () => string): string
+  defer?(operation: Approval): string
 }
 
 export type ToolRegistration = {
@@ -26,15 +26,19 @@ export async function executeTool(
   signal.throwIfAborted()
   if (tool.permission === "allow") return tool.execute(input, signal)
   if (tool.permission !== "ask") throw new ToolPermissionError("当前策略禁止调用此工具。")
-  const operation = tool.prepare(input)
-  if (typeof operation === "string") return operation
-  if (!confirm && operation.defer) return operation.defer(operation.execute)
-  try {
-    if (!confirm) return "未执行。请在支持交互式授权的客户端中重新发起操作。"
-    const approved = await confirm(operation.preview, signal, operation.label)
-    signal.throwIfAborted()
-    return approved === true ? operation.execute() : operation.cancelMessage
-  } finally {
-    operation.dispose?.()
+  let next = tool.prepare(input)
+  while (typeof next !== "string") {
+    const operation = next
+    if (!confirm && operation.defer) return operation.defer(operation)
+    try {
+      if (!confirm) return "未执行。请在支持交互式授权的客户端中重新发起操作。"
+      const approved = await confirm(operation.preview, signal, operation.label)
+      signal.throwIfAborted()
+      if (approved !== true) return operation.cancelMessage
+      next = operation.execute()
+    } finally {
+      operation.dispose?.()
+    }
   }
+  return next
 }

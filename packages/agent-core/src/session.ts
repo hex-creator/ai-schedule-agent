@@ -1,4 +1,4 @@
-import { PendingDeletion } from "./tools/schedules.ts"
+import { PendingApprovals } from "./tools/pending-approval.ts"
 import { randomUUID } from "node:crypto"
 import type { AgentCommand, AgentEvent, EventData, InteractionReply, TurnCommand } from "@schedule/protocol"
 import { compactHistory, reply } from "./agent.ts"
@@ -23,7 +23,7 @@ type Pending = {
 }
 
 export class AgentSession {
-  private readonly deletion = new PendingDeletion()
+  private readonly approvals = new PendingApprovals()
   private readonly history = new ContextManager()
   private readonly schedules: ScheduleStore
   private readonly options: Options
@@ -46,7 +46,7 @@ export class AgentSession {
   }
 
   private release(): void {
-    this.deletion.clear()
+    this.approvals.clear()
     this.history.clear()
     if (!this.options.schedules) this.schedules.close()
   }
@@ -71,7 +71,7 @@ export class AgentSession {
       return
     }
     if (this.active) throw new SessionBusyError("请等待本轮结束或先中止本轮。")
-    if (command.type !== "chat") this.deletion.clear()
+    if (command.type !== "chat") this.approvals.clear()
     if (command.type === "clear") {
       this.history.clear()
       this.log = new LogSession(this.log.write)
@@ -167,13 +167,13 @@ export class AgentSession {
         terminal = { type: "turn.completed", action: "compact", summary }
       } else {
         const answer = await reply(this.history.buildMessages(command.content), output, this.log, this.schedules, turnId,
-          this.options.interactive ? undefined : this.deletion)
+          this.options.interactive ? undefined : this.approvals)
         signal.throwIfAborted()
         this.history.rememberTurn(retainedInput(command.content), answer)
         terminal = { type: "turn.completed", action: "chat", answer }
       }
     } catch (cause) {
-      this.deletion.clear()
+      this.approvals.clear()
       const code = cause instanceof AgentError ? cause.code : "UNEXPECTED_ERROR"
       if (!signal.aborted) this.log.write("error", {
         event: "turn.failed", sessionId: this.log.id, turnId, errorCode: code
