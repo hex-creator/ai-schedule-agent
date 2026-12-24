@@ -1,3 +1,4 @@
+import { jsonProblem } from "./json-problem.ts"
 import type { ValidateFunction } from "ajv"
 import { EvaluationBudgetError, EvaluationConfigError, EvaluationOutputError } from "@schedule/agent-core/errors"
 import { LogSession } from "@schedule/agent-core/logging/session"
@@ -85,16 +86,21 @@ export class Evaluator {
       }
       const text = readAnswer(result)
       let data: unknown
+      const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n\s*```$/i.exec(text)
+      const source = fenced?.[1] ?? text
       try {
-        const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n\s*```$/i.exec(text)
-        data = JSON.parse(fenced?.[1] ?? text)
+        data = JSON.parse(source)
       } catch (cause) {
-        feedback = "\n请只返回一个有效 JSON 对象。不要使用 Markdown，不要输出额外文字。"
-        throw new EvaluationOutputError("评测结果不是有效 JSON。", { cause })
+        const reason = this.role === "judge" ? jsonProblem(source) : "评测结果不是有效 JSON。"
+        feedback = "\n" + (this.role === "judge" ? reason : "") + "请只返回一个有效 JSON 对象。不要使用 Markdown，不要输出额外文字。"
+        throw new EvaluationOutputError(reason, { cause })
       }
       try {
         if (!contract.validate(data)) {
           const issue = contract.validate.errors?.[0]
+          if (this.role === "judge" && issue?.instancePath === "/clarification" && issue.keyword === "type") {
+            throw new EvaluationOutputError("clarification 必须是含 score、reason 和 evidence 的对象。无需追问且未追问时，仅将 clarification.score 设为 null。")
+          }
           const location = issue?.schemaPath ?? "#"
           const missing: unknown = issue?.params.missingProperty
           const detail = typeof missing === "string" ? "缺少字段 " + missing : "字段不符合 " + location

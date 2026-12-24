@@ -5,6 +5,7 @@
   "dependencies": {
     "@schedule/agent-core": "*",
     "@schedule/protocol": "*",
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "jsonc-parser": "^3.3.1"
   }
 }

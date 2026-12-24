@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { loadDataset } from "../eval/judge/dataset.ts"
-import { connection, RequestBudget } from "../eval/judge/model.ts"
+import { judgeContract, type Vote } from "../eval/judge/scoring.ts"
+import { connection, Evaluator, RequestBudget } from "../eval/judge/model.ts"
 import { ModelParticipant } from "../eval/judge/participant.ts"
 import { EvaluationBudgetError, EvaluationConfigError, RetryExhaustedError } from "../packages/agent-core/src/errors.ts"
 import { parseRequest } from "./model-request.ts"
@@ -75,4 +76,26 @@ test("第五次追问后仍可接收最终文本，阻止继续提供第六次�
   t.mock.method(globalThis, "fetch", async (): Promise<Response> => decisions.shift()!)
   assert.equal(await user.respond("已完成。", "text", signal), undefined)
   assert.equal((await user.respond("请补充事由。", "text", signal))?.kind, "fail")
+})
+
+test("裁判重试仅反馈 JSON 错误位置和修正建议，错误字段类型给出具体结构", async (t): Promise<void> => {
+  t.mock.property(process, "env", env)
+  const judge = new Evaluator("judge", new RequestBudget(3))
+  const item = { score: 4, reason: "符合要求", evidence: [1] }
+  const vote = { intent: item, tools: item, trust: item, completion: item, accuracy: item,
+    clarification: item, assessment: "sufficient", summary: "完成", evidence: [1] }
+  const replies = [Response.json({ stop_reason: "end_turn", content: [
+    { type: "text", text: '{"secret":"禁止回传"\n"b":1}' }
+  ] }), answer({ ...vote, clarification: null }), answer(vote)]
+  const prompts: string[] = []
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
+    prompts.push(parseRequest(init.body).system)
+    return replies.shift()!
+  })
+  const contract = judgeContract([{ id: 1, event: "user" }])
+  assert.deepEqual(await judge.generate<Vote>(contract, {}, signal), vote)
+  assert.match(prompts[1], /第 2 行第 1 列，相邻项之间缺少逗号/)
+  assert.doesNotMatch(prompts.join(), /禁止回传/)
+  assert.match(prompts[2], /上次输出校验失败。clarification 必须是含 score、reason 和 evidence 的对象/)
+  assert.doesNotMatch(prompts[2], /缺少逗号/)
 })
