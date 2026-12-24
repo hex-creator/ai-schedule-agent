@@ -103,3 +103,35 @@ export async function writeSchedule(
     }
   }, input, signal, confirm)
 }
+
+function writeKey(name: string, input: unknown): string {
+  return JSON.stringify([name, input], (key: string, value: unknown): unknown => {
+    if (typeof value === "string" && ["location", "people", "purpose"].includes(key)) return value.trim()
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value
+    const fields: Record<string, unknown> = { ...value }
+    return Object.fromEntries(Object.keys(fields).sort().map((field): [string, unknown] => [field, fields[field]]))
+  })
+}
+
+export class TurnWrites {
+  private readonly completed = new Map<string, string>()
+  private readonly ids = new Map<string, string>()
+
+  async execute(
+    store: ScheduleStore, call: Anthropic.ToolUseBlock, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingDeletion
+  ): Promise<string> {
+    signal.throwIfAborted()
+    const key = writeKey(call.name, call.input)
+    const prior = this.ids.get(call.id)
+    if (prior !== undefined && prior !== key) throw new ToolCallError("写入调用编号已用于其他操作。")
+    const cached = this.completed.get(key)
+    if (cached !== undefined) {
+      this.ids.set(call.id, key)
+      return "重复请求，未再次执行。上次结果为 " + cached
+    }
+    const result = await writeSchedule(store, call.name, call.input, signal, confirm, pending)
+    this.ids.set(call.id, key)
+    this.completed.set(key, result)
+    return result
+  }
+}
