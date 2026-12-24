@@ -1,3 +1,4 @@
+import { periods } from "./schedule-time.ts"
 import type { ScheduleFilter as Filter } from "@schedule/protocol"
 import { dirname } from "node:path"
 import { mkdirSync } from "node:fs"
@@ -14,7 +15,7 @@ export type Change = Partial<Pick<ScheduleData, "date" | "purpose">> & { time?: 
 const date = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
 const clock = "([01][0-9]|2[0-3]):[0-5][0-9]"
 const preciseTime = { type: "string", pattern: `^${clock}$` }
-const time = { type: "string", pattern: `^(早上|中午|下午|晚上|${clock})$` }
+const time = { type: "string", pattern: `^(${periods.map((entry): string => entry.name).join("|")}|${clock})$` }
 const text = { type: "string", pattern: "\\S" }
 const fields = { date, time, location: text, people: text, purpose: text }
 export const dataSchema = {
@@ -117,7 +118,15 @@ export class ScheduleStore {
         const value = filter[key]
         if (value === undefined) continue
         if (key === "from" || key === "to") clauses.push(key === "from" ? "date >= ?" : "date <= ?")
-        else if (key === "id" || key === "date" || key === "time") clauses.push(key + " = ?")
+        else if (key === "time") {
+          const period = periods.find((item): boolean => item.name === value)
+          if (period) {
+            clauses.push("(time = ? OR (time >= ? AND time < ?))")
+            values.push(period.name, period.start, period.end)
+            continue
+          }
+          clauses.push("time = ?")
+        } else if (key === "id" || key === "date") clauses.push(key + " = ?")
         else clauses.push(`instr(${key}, ?) > 0`)
         values.push(typeof value === "string" ? value.trim() : value)
       }
