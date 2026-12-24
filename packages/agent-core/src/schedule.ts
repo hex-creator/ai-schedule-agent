@@ -182,26 +182,14 @@ export class ScheduleStore {
   }
 
   saveChecked(data: ScheduleData, current?: Schedule, approved: readonly Schedule[] = []): Schedule | Schedule[] {
-    return storage<Schedule | Schedule[]>((): Schedule | Schedule[] => {
-      const db = this.db
-      db.exec("BEGIN IMMEDIATE")
-      try {
-        if (current && this.find({ id: current.id })[0]?.revision !== current.revision) {
-          throw new ScheduleConflictError("日程已变化，请重新查询后修改。")
-        }
-        const conflicts = timeChanged(data, current)
-          ? findConflicts(data, this.find({ date: data.date }), current)
-          : []
-        const result = needsApproval(conflicts, approved)
-          ? conflicts
-          : current ? this.replace(current, data) : this.create(data)
-        db.exec("COMMIT")
-        return result
-      } catch (cause) {
-        if (db.isTransaction) db.exec("ROLLBACK")
-        throw cause
-      }
-    })
+    if (current && this.find({ id: current.id })[0]?.revision !== current.revision) {
+      throw new ScheduleConflictError("日程已变化，请重新查询后修改。")
+    }
+    const conflicts = timeChanged(data, current)
+      ? findConflicts(data, this.find({ date: data.date }), current)
+      : []
+    if (needsApproval(conflicts, approved)) return conflicts
+    return current ? this.replace(current, data) : this.create(data)
   }
 
   delete(current: Schedule): void {
