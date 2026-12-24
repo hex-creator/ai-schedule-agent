@@ -6,8 +6,21 @@ type BaseTask = {
   dependsOn: string[]
 }
 
+export type ScheduleFilter = {
+  id?: number
+  date?: string
+  from?: string
+  to?: string
+  fromTime?: string
+  toTime?: string
+  time?: string
+  people?: string
+  location?: string
+  purpose?: string
+}
+
 export type Task = BaseTask & (
-  | { type: "tool", tool: "query_schedules", input: { id?: number, date?: string, from?: string, to?: string, time?: string, people?: string, location?: string, purpose?: string } }
+  | { type: "tool", tool: "query_schedules", input: ScheduleFilter }
   | { type: "llm", instruction: string }
 )
 

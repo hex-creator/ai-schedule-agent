@@ -1,3 +1,4 @@
+import type { ScheduleFilter as Filter } from "@schedule/protocol"
 import { dirname } from "node:path"
 import { mkdirSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
@@ -7,11 +8,13 @@ import { AgentError, ScheduleConflictError, ScheduleStorageError, ScheduleValida
 
 export type ScheduleData = { date: string, time?: string, location: string, people: string, purpose: string }
 export type Schedule = ScheduleData & { id: number, revision: number }
-export type Filter = Partial<ScheduleData> & { id?: number, from?: string, to?: string }
+export type { Filter }
 export type Change = Partial<Omit<ScheduleData, "time">> & { time?: string | null }
 
 const date = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
-const time = { type: "string", pattern: "^(早上|中午|下午|晚上|([01][0-9]|2[0-3]):[0-5][0-9])$" }
+const clock = "([01][0-9]|2[0-3]):[0-5][0-9]"
+const preciseTime = { type: "string", pattern: `^${clock}$` }
+const time = { type: "string", pattern: `^(早上|中午|下午|晚上|${clock})$` }
 const text = { type: "string", pattern: "\\S" }
 const fields = { date, time, location: text, people: text, purpose: text }
 export const dataSchema = {
@@ -19,7 +22,10 @@ export const dataSchema = {
 }
 export const filterSchema = {
   type: "object" as const, additionalProperties: false,
-  properties: { ...fields, id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, from: date, to: date }
+  properties: {
+    ...fields, id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, from: date, to: date,
+    fromTime: preciseTime, toTime: preciseTime
+  }
 }
 export const changeSchema = {
   type: "object" as const, additionalProperties: false, minProperties: 1,
@@ -43,6 +49,7 @@ export function validDate(value: string): boolean {
 export function validQuery(value: unknown): value is Filter {
   return validFilter(value) && [value.date, value.from, value.to].every((day): boolean => !day || validDate(day))
     && !(value.from && value.to && value.from > value.to)
+    && !(value.fromTime && value.toTime && value.fromTime > value.toTime)
 }
 
 function normalize(value: unknown): ScheduleData {
@@ -109,6 +116,10 @@ export class ScheduleStore {
         else if (key === "id" || key === "date" || key === "time") clauses.push(key + " = ?")
         else clauses.push(`instr(${key}, ?) > 0`)
         values.push(typeof value === "string" ? value.trim() : value)
+      }
+      if (filter.fromTime || filter.toTime) {
+        clauses.push("time BETWEEN ? AND ?")
+        values.push(filter.fromTime ?? "00:00", filter.toTime ?? "23:59")
       }
       const where = clauses.length ? " WHERE " + clauses.join(" AND ") : ""
       return this.db.prepare(`SELECT * FROM schedules${where} ORDER BY date,

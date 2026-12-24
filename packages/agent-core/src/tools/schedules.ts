@@ -9,7 +9,7 @@ import { executeTool, type Approval, type ConfirmTool } from "./executor.ts"
 
 export const queryTool = {
   name: "query_schedules" as const,
-  description: "查询日程。date 指定日期，from 和 to 包含边界，time 精确匹配，地点、人物、事由按子串匹配。条件取交集，空对象查询全部。",
+  description: "查询日程。date 指定日期，from 和 to 指定日期范围，fromTime 和 toTime 按 HH:mm 筛选每天的具体时刻，均包含边界。time 精确匹配时段或时刻，地点、人物、事由按子串匹配。条件取交集，空对象查询全部。",
   input_schema: filterSchema
 }
 const target = { ...filterSchema, minProperties: 1 }

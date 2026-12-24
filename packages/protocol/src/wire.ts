@@ -46,9 +46,13 @@ const command = { oneOf: [
   object({ type: { const: "approve" }, ...interaction, approved: boolean })
 ] }
 
+const scheduleFilter = object({}, {
+  id, date: text, from: text, to: text, fromTime: text, toTime: text,
+  time: text, people: text, location: text, purpose: text
+})
 const taskFields = { id: key, description: text, dependsOn: { type: "array", items: key } }
 const task = { oneOf: [
-  object({ ...taskFields, type: { const: "tool" }, tool: { const: "query_schedules" }, input: object({}, { id, date: text, from: text, to: text, time: text, people: text, location: text, purpose: text }) }),
+  object({ ...taskFields, type: { const: "tool" }, tool: { const: "query_schedules" }, input: scheduleFilter }),
   object({ ...taskFields, type: { const: "llm" }, instruction: text })
 ] }
 const progress = { oneOf: [

@@ -1,3 +1,6 @@
+import { mkdtempDisposableSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 import { writeSchedule } from "@schedule/agent-core/tools/schedules"
 import assert from "node:assert/strict"
 import { test } from "node:test"
@@ -52,4 +55,26 @@ test("修改和删除遇到多个匹配项时先选择，删除须独立确认",
   assert.equal(store.find().length, 2)
   await run("delete_schedule", change, true)
   assert.deepEqual(store.find().map((entry): number => entry.id), [1])
+})
+
+test("共享日程库支持按日期和具体时刻组合查询，不推算未标明的时刻", (): void => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "schedules-"))
+  const file = join(directory.path, "shared.sqlite")
+  const first = new ScheduleStore(file)
+  const second = new ScheduleStore(file)
+  try {
+    first.create(data)
+    for (const time of ["早上", "09:15", "11:30", "13:00"]) first.create({ ...data, time })
+    const matches = second.find({ date: data.date, fromTime: "09:15", toTime: "11:30", people: "李四" })
+    assert.deepEqual(matches.map((entry): string | undefined => entry.time), ["09:15", "11:30"])
+    assert.equal(first.find({ fromTime: "12:00" }).length, 1)
+    assert.throws((): void => { first.find({ fromTime: "12:00", toTime: "09:00" }) }, ScheduleValidationError)
+    first.update(matches[0], { people: "小周" })
+    assert.throws((): void => second.delete(matches[0]), ScheduleConflictError)
+    first.close()
+    assert.equal(first.find({ people: "小周" }).length, 1)
+  } finally {
+    first.close()
+    second.close()
+  }
 })
