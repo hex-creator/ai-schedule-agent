@@ -3,8 +3,8 @@ import { Ajv } from "ajv"
 import type Anthropic from "@anthropic-ai/sdk"
 import { ScheduleNotFoundError, ScheduleValidationError, ToolCallError } from "../errors.ts"
 import {
-  changeSchema, dataSchema, filterSchema, validQuery,
-  type Change, type Filter, type Schedule, type ScheduleStore
+  changedSchedule, changeSchema, dataSchema, filterSchema, normalizeSchedule, validQuery,
+  type Change, type Filter, type Schedule, type ScheduleData, type ScheduleStore
 } from "../schedule.ts"
 import { executeTool, type Approval, type ConfirmTool } from "./executor.ts"
 
@@ -35,8 +35,8 @@ const deleteTool = {
 export const writeTools: Anthropic.Tool[] = [createTool, updateTool, deleteTool]
 const validateUpdate = new Ajv({ ownProperties: true }).compile<{ filter: Filter, change: Change }>(updateTool.input_schema)
 
-function format(item: Schedule): string {
-  return [`#${item.id}`, item.date, item.time, item.location, item.people, item.purpose].filter(Boolean).join(" · ")
+function format(item: ScheduleData & { id?: number }): string {
+  return [item.id && `#${item.id}`, item.date, item.time, item.location, item.people, item.purpose].filter(Boolean).join(" · ")
 }
 
 export function querySchedules(store: ScheduleStore, input: unknown, signal: AbortSignal): string {
@@ -45,11 +45,35 @@ export function querySchedules(store: ScheduleStore, input: unknown, signal: Abo
   return store.find(input).map(format).join("\n") || "未找到匹配的日程。"
 }
 
+function saveSchedule(
+  store: ScheduleStore, data: ScheduleData, current: Schedule | undefined,
+  signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingApprovals
+): Promise<string> {
+  const action = current ? "修改" : "添加"
+  function attempt(approved: readonly Schedule[]): string | Approval {
+    const result = store.saveChecked(data, current, approved)
+    if (!Array.isArray(result)) return "已" + action + "日程 " + format(result)
+    const proposed = current ? "修改后日程 " + format({ ...data, id: current.id }) : "新增日程 " + format(data)
+    return {
+      preview: ["发现时间冲突", "已有日程", ...result.map(format), proposed, `是否仍然${action}？`].join("\n"),
+      label: "仍然" + action,
+      cancelMessage: "已取消" + action + "。",
+      defer: pending && ((operation): string => pending.defer(action, operation)),
+      execute: (): string | Approval => attempt(result)
+    }
+  }
+  return executeTool({
+    definition: current ? updateTool : createTool,
+    permission: "ask",
+    prepare: (): string | Approval => attempt([])
+  }, data, signal, confirm)
+}
+
 export async function writeSchedule(
   store: ScheduleStore, name: string, input: unknown, signal: AbortSignal, confirm?: ConfirmTool, pending?: PendingApprovals
 ): Promise<string> {
   signal.throwIfAborted()
-  if (name === createTool.name) return "已添加日程 " + format(store.create(input))
+  if (name === createTool.name) return saveSchedule(store, normalizeSchedule(input), undefined, signal, confirm, pending)
   let filter: Filter
   let change: Change | undefined
   if (name === updateTool.name) {
@@ -66,7 +90,7 @@ export async function writeSchedule(
     throw new ScheduleValidationError("匹配到多条日程。请用户选择一个编号。\n" + matches.map(format).join("\n"))
   }
   const [item] = matches
-  if (change) return "已修改日程 " + format(store.update(item, change))
+  if (change) return saveSchedule(store, changedSchedule(item, change), item, signal, confirm, pending)
   return executeTool({
     definition: deleteTool,
     permission: "ask",

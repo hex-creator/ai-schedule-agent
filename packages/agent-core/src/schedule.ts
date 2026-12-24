@@ -1,3 +1,4 @@
+import { findConflicts, needsApproval, timeChanged } from "./schedule-conflict.ts"
 import { periods } from "./schedule-time.ts"
 import type { ScheduleFilter as Filter } from "@schedule/protocol"
 import { dirname } from "node:path"
@@ -54,7 +55,7 @@ export function validQuery(value: unknown): value is Filter {
     && !(value.fromTime && value.toTime && value.fromTime > value.toTime)
 }
 
-function normalize(value: unknown): ScheduleData {
+export function normalizeSchedule(value: unknown): ScheduleData {
   if (!validData(value) || !validDate(value.date)) {
     throw new ScheduleValidationError("日期和事由必填。地点和人物可省略，填写时不能留空。时刻可省略，或填写早上、中午、下午、晚上、HH:mm。")
   }
@@ -62,6 +63,16 @@ function normalize(value: unknown): ScheduleData {
   if (data.location) data.location = data.location.trim()
   if (data.people) data.people = data.people.trim()
   return data
+}
+
+export function changedSchedule(current: Schedule, change: Change): ScheduleData {
+  if (!validChange(change)) throw new ScheduleValidationError("请提供需要修改的字段。")
+  const { date, time, location, people, purpose } = current
+  const merged = { date, time, location, people, purpose, ...change }
+  for (const field of ["time", "location", "people"] as const) {
+    if (merged[field] === null || merged[field] === undefined) delete merged[field]
+  }
+  return normalizeSchedule(merged)
 }
 
 function storage<T>(operation: () => T): T {
@@ -148,7 +159,7 @@ export class ScheduleStore {
   }
 
   create(input: unknown): Schedule {
-    const data = normalize(input)
+    const data = normalizeSchedule(input)
     const { date, time, location, people, purpose } = data
     const result = storage<number>((): number => Number(this.db.prepare(
       "INSERT INTO schedules(date,time,location,people,purpose) VALUES(?,?,?,?,?)"
@@ -157,19 +168,40 @@ export class ScheduleStore {
   }
 
   update(current: Schedule, change: Change): Schedule {
-    if (!validChange(change)) throw new ScheduleValidationError("请提供需要修改的字段。")
-    const { id, revision, ...original } = current
-    const merged = { ...original, ...change }
-    for (const field of ["time", "location", "people"] as const) {
-      if (merged[field] === null) delete merged[field]
-    }
-    const data = normalize(merged)
+    return this.replace(current, changedSchedule(current, change))
+  }
+
+  private replace(current: Schedule, data: ScheduleData): Schedule {
+    const { id, revision } = current
     const { date, time, location, people, purpose } = data
     const result = storage<number | bigint>((): number | bigint => this.db.prepare(
       "UPDATE schedules SET date=?,time=?,location=?,people=?,purpose=?,revision=revision+1 WHERE id=? AND revision=?"
     ).run(date, time ?? null, location ?? "", people ?? "", purpose, id, revision).changes)
     if (!result) throw new ScheduleConflictError("日程已变化，请重新查询后修改。")
     return { ...data, id, revision: revision + 1 }
+  }
+
+  saveChecked(data: ScheduleData, current?: Schedule, approved: readonly Schedule[] = []): Schedule | Schedule[] {
+    return storage<Schedule | Schedule[]>((): Schedule | Schedule[] => {
+      const db = this.db
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        if (current && this.find({ id: current.id })[0]?.revision !== current.revision) {
+          throw new ScheduleConflictError("日程已变化，请重新查询后修改。")
+        }
+        const conflicts = timeChanged(data, current)
+          ? findConflicts(data, this.find({ date: data.date }), current)
+          : []
+        const result = needsApproval(conflicts, approved)
+          ? conflicts
+          : current ? this.replace(current, data) : this.create(data)
+        db.exec("COMMIT")
+        return result
+      } catch (cause) {
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw cause
+      }
+    })
   }
 
   delete(current: Schedule): void {

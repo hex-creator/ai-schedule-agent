@@ -134,3 +134,36 @@ test("管道模式依次展示删除预览，后一个请求不能覆盖前一�
   assert.match(previews[1], /读书/)
   assert.deepEqual(store.find().map((entry): string => entry.purpose), ["读书"])
 })
+
+test("同批添加发现前一项冲突，取消只跳过当前项，重复调用不再确认", async (t): Promise<void> => {
+  const a = { ...first, time: "下午" }
+  const b = { ...second, time: "14:30" }
+  const { store, session, requests } = setup(t, [
+    batch(["a", "create_schedule", a], ["b", "create_schedule", b], ["c", "create_schedule", b],
+      ["d", "create_schedule", { ...second, time: "晚上" }]), stream("已添加两项。")
+  ])
+  let count = 0
+  await session.dispatch(chat, async (event): Promise<void> => {
+    if (event.type !== "approval.requested") return
+    count++
+    await session.dispatch({ type: "approve", turnId: event.turnId, requestId: event.requestId, approved: false })
+  })
+  assert.equal(count, 1)
+  assert.deepEqual(store.find().map((item): string | undefined => item.time), ["下午", "晚上"])
+  assert.equal(requests.length, 2)
+  const results = lastToolResults(requests[1].messages)
+  assert.match(results[1].content, /已取消添加/)
+  assert.match(results[2].content, /重复请求/)
+})
+
+test("等待冲突确认时中止，当前项和后续项均不执行", async (t): Promise<void> => {
+  const { store, session, requests } = setup(t, [
+    batch(["a", "create_schedule", { ...second, time: "14:30" }], ["b", "create_schedule", first])
+  ])
+  store.create({ ...first, time: "14:30" })
+  await assert.rejects(session.dispatch(chat, async (event): Promise<void> => {
+    if (event.type === "approval.requested") await session.dispatch({ type: "cancel", turnId: event.turnId })
+  }), { name: "AbortError" })
+  assert.equal(requests.length, 1)
+  assert.equal(store.find().length, 1)
+})
