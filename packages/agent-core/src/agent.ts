@@ -3,7 +3,10 @@ import type Anthropic from "@anthropic-ai/sdk"
 import { HistoryContext, MainContext, type Compression } from "./compaction.ts"
 import { AgentLoopContext, validateHistory, type Message } from "./context-manager.ts"
 import { setImmediate } from "node:timers/promises"
-import { ScheduleValidationError, ScheduleNotFoundError, ScheduleConflictError, ScheduleStorageError, RequestLimitError, ToolCallError } from "./errors.ts"
+import {
+  ScheduleValidationError, ScheduleNotFoundError, ScheduleConflictError, ScheduleStorageError,
+  RequestLimitError, RetryExhaustedError, ToolCallError
+} from "./errors.ts"
 import { agentInput, type LoopState } from "./agent-input.ts"
 import { ScheduleStore } from "./schedule.ts"
 import { readAnswer, type StreamOutput } from "./model.ts"
@@ -142,13 +145,20 @@ async function runAgentLoop(
       continue
     }
     if (call.name === planAndExecuteTool.name) {
-      const valid = validatePlanGoal(call.input)
-      const content = valid
-        ? await executePlanTool(context, call.input, signal, output, supplements, schedules)
-        : "请只传入非空字符串 goal，说明需要规划的日程查询目标。"
-      state.readOnly = !valid
+      let content: string
+      let failed = false
+      try {
+        if (!validatePlanGoal(call.input)) throw new ToolCallError("请只传入非空字符串 goal，说明需要规划的日程查询目标。")
+        content = await executePlanTool(context, call.input, signal, output, supplements, schedules)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof RetryExhaustedError || error instanceof ToolCallError)) throw error
+        failed = true
+        content = JSON.stringify({ code: error.code, message: error.message })
+      }
+      state.readOnly = failed
       output?.toolResult?.(call.name, call.input, content, call.id)
-      loop.addToolResults(blocks, [{ type: "tool_result", tool_use_id: call.id, is_error: !valid, content }])
+      loop.addToolResults(blocks, [{ type: "tool_result", tool_use_id: call.id, is_error: failed, content }])
       continue
     }
     const results: Anthropic.ToolResultBlockParam[] = []

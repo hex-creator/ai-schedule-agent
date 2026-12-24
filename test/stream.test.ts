@@ -266,18 +266,21 @@ for (const debug of ["0", "1"]) {
     t.mock.property(process, "env", { ANTHROPIC_MODEL: "gpt-6-sol", ANTHROPIC_AUTH_TOKEN: "test", DEBUG_PLAN: debug })
     const plan = { goal: "仅调试时可见", tasks: [] }
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit): Promise<Response> => {
-      if (parseRequest(init.body).stream) return planStream()
+      const request = parseRequest(init.body)
+      if (request.stream) {
+        if (request.messages.length === 1) return planStream()
+        assert.match(lastToolResults(request.messages)[0].content, /重试 3 次后仍失败/)
+        return modelText("规划失败。")
+      }
       return Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "p", name: "create_plan", input: plan }] })
     })
     await runPipe()
-    assert.match(errors.at(-1) ?? "", /重试 3 次后仍失败/)
     if (debug === "1") {
-      assert.equal(errors.length, 5)
+      assert.equal(errors.length, 4)
       assert.ok(errors[0].includes(JSON.stringify(plan)))
       assert.match(errors[3], /第 4 次计划校验失败/)
     } else {
-      assert.equal(errors.length, 1)
-      assert.doesNotMatch(errors[0], /仅调试时可见/)
+      assert.equal(errors.length, 0)
     }
   })
 }

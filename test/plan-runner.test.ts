@@ -152,14 +152,31 @@ test("计划工具会反馈校验错误，重试也使用完整可用额度，�
   assert.equal(fetchModel.mock.callCount(), 14)
 })
 
-test("计划工具只调用一次，规划连续校验失败时尝试 4 次，期间不执行任务", async (t): Promise<void> => {
-  const fetchModel = mockModel(t, (_, n): Response => n === 1 ? planToolResponse() : planResponse([query, query]))
-  await assert.rejects(reply(messages), /生成计划 重试 3 次后仍失败。计划中的任务 ID 重复/)
-  assert.equal(fetchModel.mock.callCount(), 5)
+test("规划连续校验失败时尝试 4 次，错误交回主循环", async (t): Promise<void> => {
+  const fetchModel = mockModel(t, (request, n): Response => {
+    if (n === 1) return planToolResponse()
+    if (n <= 5) return planResponse([query, query])
+    const [result] = lastToolResults(request.messages)
+    assert.equal(result.tool_use_id, "delegate")
+    assert.equal(result.is_error, true)
+    assert.match(result.content, /生成计划 重试 3 次后仍失败。计划中的任务 ID 重复/)
+    return answer("无法生成计划。")
+  })
+  assert.equal(await reply(messages), "无法生成计划。")
+  assert.equal(fetchModel.mock.callCount(), 6)
 })
 
-test("分析阶段重试耗尽时标明任务，不请求最终回答", async (t): Promise<void> => {
-  const fetchModel = mockModel(t, (_, n): Response => n === 1 ? planToolResponse() : n === 2 ? planResponse([query, analysis]) : answer("", "max_tokens"))
-  await assert.rejects(reply(messages), /任务 analyze 重试 3 次后仍失败。模型输出达到长度上限/)
-  assert.equal(fetchModel.mock.callCount(), 6)
+test("分析重试耗尽时标明任务，跳过计划汇总并通知主循环", async (t): Promise<void> => {
+  const fetchModel = mockModel(t, (request, n): Response => {
+    if (n === 1) return planToolResponse()
+    if (n === 2) return planResponse([query, analysis])
+    if (n <= 6) return answer("", "max_tokens")
+    assert.ok(request.system.startsWith(agentPrompt))
+    const [result] = lastToolResults(request.messages)
+    assert.equal(result.is_error, true)
+    assert.match(result.content, /任务 analyze 重试 3 次后仍失败。模型输出达到长度上限/)
+    return answer("分析失败。")
+  })
+  assert.equal(await reply(messages), "分析失败。")
+  assert.equal(fetchModel.mock.callCount(), 7)
 })
