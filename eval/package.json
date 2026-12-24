@@ -1,0 +1,10 @@
+{
+  "name": "@schedule/eval",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@schedule/agent-core": "*",
+    "@schedule/protocol": "*",
+    "ajv": "^8.20.0"
+  }
+}

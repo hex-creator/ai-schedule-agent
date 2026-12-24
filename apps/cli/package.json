@@ -1,0 +1,18 @@
+{
+  "name": "@schedule/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@schedule/client-sdk": "*",
+    "@schedule/protocol": "*",
+    "ink": "^8.0.0",
+    "marked": "^18.4.4",
+    "react": "^19.3.1",
+    "string-width": "^8.3.0",
+    "tsx": "^4.23.16",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4"
+  }
+}

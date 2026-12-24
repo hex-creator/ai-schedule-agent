@@ -1,0 +1,15 @@
+{
+  "name": "@schedule/agent-core",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@schedule/protocol": "*",
+    "@anthropic-ai/sdk": "^1.19.0",
+    "ajv": "^8.20.0",
+    "pino": "^10.4.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  }
+}

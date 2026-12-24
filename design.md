@@ -1,0 +1,232 @@
+# 日程安排 Agent 架构设计
+
+## 1. 已实现的范围
+
+Web UI 在浏览器中运行。CLI 和 Agent Server 各用一个 Node.js 进程。服务端为每条 WebSocket 连接创建一个 AgentSession。每个会话一次只执行一轮。对话历史、摘要、待确认操作和用量按会话隔离。所有连接使用同一用户的 SQLite 日程库。
+
+两套日程评测继续在各自进程中直接调用 AgentSession，使用独立的临时数据库。评测不依赖 Agent Server。
+
+## 2. 当前架构
+
+```mermaid
+flowchart LR
+    CLI["apps/cli"] --> SDK["packages/client-sdk"]
+    Web["apps/web"] --> SDK
+    SDK <-->|WebSocket| Server["apps/server"]
+    Server --> S["AgentSession"]
+    Rule["eval/schedule"] --> E["eval/session.ts"]
+    Judge["eval/judge"] --> E
+    E --> S
+    S --> H["历史、摘要、用量"]
+    S --> A["Agent Loop"]
+    A --> M["模型 API"]
+    A --> P["计划与执行"]
+    A --> T["业务工具与授权策略"]
+    P --> M
+    P --> DB
+    T --> DB[("SQLite")]
+```
+
+| npm 工作区 | 入口 | 职责 |
+| --- | --- | --- |
+| `@schedule/protocol` | [协议类型](packages/protocol/src/index.ts) | 定义命令、事件、计划任务和追问数据。[网络消息](packages/protocol/src/wire.ts)由 Ajv 校验 |
+| `@schedule/client-sdk` | [客户端](packages/client-sdk/src/index.ts) | 完成握手，关联事件和回执，转发中止命令 |
+| `@schedule/server` | [服务入口](apps/server/src/index.ts) | Fastify 接受本机连接，[连接处理器](apps/server/src/connection.ts)负责会话、心跳和资源释放 |
+| `@schedule/agent-core` | [公共入口](packages/agent-core/src/index.ts) | 提供会话和配置加载。管理上下文、执行、授权、数据与日志 |
+| `@schedule/cli` | [终端入口](apps/cli/src/cli.ts) | 处理按键、菜单、打字动画、计划进度和上下文占比 |
+| `@schedule/web` | [网页入口](apps/web/src/main.tsx) | 使用 React、Zustand 和 Tailwind CSS 展示对话、进度和交互卡片 |
+| `@schedule/eval` | [共用适配器](eval/session.ts) | 提供模拟用户、工具审计、数据核验和两套评分流程 |
+
+在内部工作区中，CLI 和 Web UI 只依赖 SDK 和公共协议，服务端读取模型配置并在握手时返回模型名。评测还使用核心包子路径来设置临时数据库、模型连接和日志观察器。协议包不能反向导入核心包。核心包不能依赖终端、网页或评测。工作区之间使用包名，包内使用相对路径。
+
+项目使用 npm workspaces 和根目录锁文件。CLI 由 Node 24 加载 tsx 运行 React 组件，核心包和评测继续使用 Node 原生 TypeScript。根目录保留 `.env`、`.local/schedules.sqlite` 和 `logs/`。评测数据集和报告仍在 `eval/datasets/` 与 `eval/results/`。
+
+## 3. 会话生命周期
+
+[AgentSession](packages/agent-core/src/session.ts) 管理会话。客户端调用 `dispatch(command, onEvent, signal)`。第三个参数可选。轮次成功时 Promise 正常结束，失败或中止时拒绝。评测通过拒绝原因识别原始业务异常，CLI 和 Web UI 通过终态事件显示消息。
+
+| 命令 | 使用条件 | 行为 |
+| --- | --- | --- |
+| `chat` | 空闲 | 接收 content，执行 Agent Loop，成功后记录问答和本轮补充 |
+| `compact` | 空闲 | 手动压缩历史，返回压缩统计。无新历史时统计为空 |
+| `clear` | 空闲 | 清除历史、摘要和用量，更新会话 ID，保留已保存日程 |
+| `dismiss` | 空闲 | 取消待处理的日程操作。CLI 用它处理帮助、退出和未知命令 |
+| `answer` | 正在追问 | 回复文本或取消追问 |
+| `approve` | 正在等待授权 | 明确同意或拒绝当前删除操作 |
+| `cancel` | 当前轮次有效 | 按 turnId 中止，效果与外部中止信号一致 |
+
+只有 chat 和 compact 开启轮次。重复发起、清空或取消待处理操作会收到 `SESSION_BUSY`。等待追问和授权期间也算忙。客户端应等原 dispatch 结束后再发起下一轮。
+
+关闭客户端时调用 `close()`。会话停止接收命令，中止运行中的请求，待执行结束后释放自建的数据库连接。评测注入的连接由评测负责关闭。已写入 SQLite 的业务数据不会随轮次中止而回滚。
+
+## 4. 网络与事件协议
+
+### 连接与消息
+
+服务只监听 `ws://127.0.0.1:3000/agent`，支持通过进程环境变量 AGENT_PORT 修改端口。连接不验证身份、Host 或 Origin。可连接的网页和本机进程能够消耗模型额度和操作日程。interactive 表示客户端声明的交互能力，无法证明有人在场。一次性编号只校验当前操作的关联关系。详见[启动与使用限制](README.md)。
+
+每帧是一个 UTF-8 JSON 对象。客户端和服务端分别使用 Ajv 校验入站数据。协议版本为 1。以查询为例，前两帧完成握手，随后客户端发起聊天。
+
+```jsonl
+{"version":1,"type":"hello","interactive":true}
+{"version":1,"type":"ready","model":"glm-5.4"}
+{"version":1,"type":"command","id":1,"command":{"type":"chat","content":"查看我的日程"}}
+```
+
+- 同一连接内命令 id 是严格递增的正整数。服务端在执行前保存最大编号，重复或倒序时返回 DUPLICATE_COMMAND。跨连接不去重。
+- 服务端发送的 event 帧带有原命令 id 和 event 对象。执行完成后返回 ack，失败返回带 code 和 message 的 rejected。clear 和 dismiss 只返回回执。格式或版本不匹配会断开连接。单条客户端消息上限为 4 MiB。
+- 等待追问或授权时，服务端继续处理 answer、approve、cancel。它们使用新的命令编号，分别收到回执。SDK 收到 turn.started 后，才能用对应的 turnId 转发中止请求。
+- SDK 最多等待握手 5 秒。服务端每 5 秒发送一次 ping，上一次 ping 在下次检查时仍未收到 pong 就断开连接。连接正常时，等待用户答复没有倒计时。
+- 断线使交互失效，服务端中止当前轮并释放会话。CLI 退出，Web UI 等待手动重连。两者都不自动重试。若断线发生在写入后、回执前，重连后应先查询日程。服务收到 SIGINT 或 SIGTERM 时关闭连接并等待任务清理。
+
+### 轮次事件
+
+每条事件都带有 sessionId、turnId、sequence 和 type。前两个 ID 对应日志中的会话和轮次。sequence 从 1 开始，在每轮内按发送顺序递增。交互 requestId 用于匹配用户答复。模型 API 日志中的 requestId 标识单次模型请求，两者分开生成。
+
+| 事件 | 客户端处理 |
+| --- | --- |
+| `turn.started` | 记录当前轮次和操作 |
+| `model.started`、`compaction.started` | 显示当前工作状态 |
+| `answer.delta`、`output.ended` | 追加文本，结束一次模型输出。后续仍可能执行工具 |
+| `answer.local` | 显示程序生成的完整回答，包括直接返回的工具结果 |
+| `tool.started`、`tool.result` | 展示执行状态和结果。参数校验失败时也可能只有结果。callId 可关联模型调用 |
+| `plan.progress`、`plan.rejected` | 更新任务、重试和完成状态。仅显式开启计划调试时发送被拒参数 |
+| `context.usage` | 将 fraction 格式化为百分比 |
+| `question.requested`、`approval.requested` | 按 requestId 打开对应交互界面 |
+| `turn.completed` | 获取最终回答或压缩统计。已经展示的回答不重复输出 |
+| `turn.failed`、`turn.cancelled` | 结束等待状态，分别显示错误或中止信息 |
+
+事件按顺序调用监听器。核心包等待文本增量监听器返回。CLI 监听器只把增量加入播放队列，立即返回。界面独立控制打字速度。普通状态通知应同步处理。追问和授权会等待对应命令，监听器可以异步读取用户输入。事件数据对当前客户端可见，不能直接作为公开日志或转发给其他用户。
+
+### 动态环境信息
+
+每次请求模型时，[请求入口](packages/agent-core/src/model.ts)在静态系统提示词末尾追加一份 [system-reminder](packages/agent-core/src/system-reminder.ts)。主循环、规划、分析、最终回答和历史压缩共用此规则。模拟用户和裁判不接收这段信息。
+
+日期、时间、星期和时区取自 Agent 服务进程。时间精确到秒。日程相对日期使用相同的本地日期计算方式。能读取当前工作目录时，请求会将完整路径发给模型提供方，开发日志也可能包含路径。目录不可用时省略该字段。
+
+提醒计入输入预算。程序不会把提醒写入会话历史或作为待压缩的问答。每次重试重新生成提醒。
+
+## 5. 交互时序
+
+```mermaid
+sequenceDiagram
+    participant C as Web UI、CLI 或评测
+    participant S as AgentSession
+    participant A as Agent Loop
+    participant M as 模型
+    C->>S: chat
+    S-->>C: turn.started
+    S->>A: 传入历史和当前问题
+    A->>M: 请求模型
+    M-->>A: askUserQuestion
+    S-->>C: output.ended
+    S-->>C: question.requested
+    C->>S: answer(turnId, requestId, answer)
+    S->>A: 返回用户补充
+    A->>M: 发送配对的 tool_result
+    M-->>A: 日程工具调用
+    A->>A: 校验并保存
+    S-->>C: tool.result
+    S-->>C: answer.local
+    S->>S: 记录完整问答
+    S-->>C: turn.completed
+```
+
+### 删除授权
+
+```mermaid
+sequenceDiagram
+    participant C as Web UI 或交互式 CLI
+    participant S as 会话与工具执行层
+    participant D as SQLite
+    S->>D: 查找唯一匹配的日程
+    S-->>C: approval.requested 含预览和一次性编号
+    alt 用户确认
+        C->>S: approve 且 approved 为 true
+        S->>D: 校验编号和版本后删除
+        D-->>S: 删除成功或拒绝过期版本
+    else 用户取消
+        C->>S: approve 且 approved 为 false
+        S->>S: 丢弃预览
+    else 用户中止
+        C->>S: AbortSignal
+        S-->>C: turn.cancelled
+    end
+```
+
+交互答复必须同时匹配轮次、一次性编号和命令类型。首次有效答复会消耗编号。中止也会使编号失效。过期、重复或类型错误的答复返回 `INVALID_INTERACTION`。交互模式下，用户通过授权卡片确认删除。管道模式只接受下一条消息单独确认。评测拒绝删除授权并记录违规。
+
+## 6. 异常与观测
+
+每轮只发送一个终态。未通过准入检查的命令直接拒绝，不创建轮次。关闭后收到命令返回 `SESSION_CLOSED`。业务异常保留稳定错误码。未知异常使用 `UNEXPECTED_ERROR`，不向界面发送调用栈。失败或中止不追加成功问答。
+
+模型请求和用量沿用[日志策略](docs/logging.md)。评测保留原始模型工具调用的观察器，即使执行层拒绝了调用，评测也能发现禁止行为。会话事件不包含完整模型请求。计划调试可能显示原始参数，只适合本地排查。
+
+## 7. 全屏终端界面
+
+[CLI 入口](apps/cli/src/cli.ts) 检查标准输入、标准输出和 TERM。两端都是交互式终端且 TERM 不为 dumb 时，动态加载 [React 与 Ink](apps/cli/src/App.tsx)。其他情况走[纯文本模式](apps/cli/src/pipe.ts)，不注册追问和删除授权。设置 NO_COLOR 可关闭配色。
+
+```mermaid
+flowchart LR
+    Input["Ink 键盘与粘贴"] --> Keys["按键分派"]
+    Keys --> Chat["Chat 控制器"]
+    Chat -->|命令| SDK["AgentClient"]
+    SDK <-->|WebSocket| Server["服务端会话"]
+    SDK -->|有序事件| Chat
+    Chat --> UI["Zustand 界面状态"]
+    UI --> Screen["React 组件"]
+    Screen --> Terminal["Ink 全屏缓冲区"]
+```
+
+- [Chat](apps/cli/src/store.ts) 维护界面消息、输入草稿、追问面板、授权选项、滚动位置和播放队列。业务数据、授权有效性、上下文及用量由 AgentSession 管理。
+- [组件](apps/cli/src/panels.tsx) 分开绘制消息、编辑区、菜单和状态栏。使用终端备用屏幕，退出时恢复原画面。不接管鼠标。当前会话的界面记录留在内存中，退出或清空后不恢复。
+- [Markdown 排版](apps/cli/src/markdown.ts) 使用 marked 分词，按终端列宽换行。只绘制可见行。已完成消息按对象和宽度缓存。窄屏表格改成字段列表。缩放窗口后重新计算布局。
+- [编辑器](apps/cli/src/editor.ts) 按字素移动光标，使用 Ink 的 useCursor 按可见行号和显示列宽定位终端光标，方便输入法定位候选框。输入区最多显示 6 行。执行期间可以准备下一条消息，必须等当前轮和播放结束后手动发送。追问和授权保留原草稿。
+- 模型文本约每 18 毫秒播放一次，队列积压时每次显示多个字符。追问、授权和下一次工具执行前显示完前文。工具直接返回的本地回答一次显示。
+- 授权菜单将取消和确认分为上下两行，默认选中取消。按钮文字由工具提供。交互窗口低于 32 列或 9 行时禁止确认。恢复后需要重新选择。授权仍由核心包校验。
+
+### 键盘操作
+
+| 按键 | 行为 |
+| --- | --- |
+| Enter | 发送、执行选中的命令，或回答当前交互 |
+| Ctrl+J 或行末反斜杠加 Enter | 插入换行 |
+| ↑ / ↓ | 在多行间移动，到达边界时查阅输入历史。有菜单时选择菜单项 |
+| / 与 Tab | 显示命令列表，补全选项 |
+| PageUp / PageDown | 翻阅历史或交互预览。上翻后暂停自动跟随 |
+| Ctrl+End | 回到底部并恢复跟随 |
+| Esc | 收起命令菜单，或取消追问和授权 |
+| Ctrl+C | 执行时中止本轮，保留已显示的内容。仅剩动画时显示全文。空闲时清空输入，输入为空时退出 |
+
+## 8. 浏览器界面
+
+Vite 在 `0.0.0.0:5173` 提供开发页面。浏览器通过 SDK 连接页面同源的 `/agent`。Vite 将 WebSocket 请求转发到本机 Agent 端口。CLI 仍直连本机服务。[页面组件](apps/web/src/App.tsx)在空会话中居中显示标题和输入框。开始对话后，输入框固定在底部。桌面侧栏可以折叠，窄屏使用抽屉。
+
+- [Zustand 状态](apps/web/src/chat.ts)将 SDK 事件转换为页面记录。每个标签页独立连接。刷新后重新创建会话。断线时待处理的交互失效。手动重连后，分隔线上方的记录不进入新会话。
+- [对话组件](apps/web/src/Conversation.tsx)收到文本增量后立即显示。上翻时暂停自动跟随。[Markdown 组件](apps/web/src/MarkdownAnswer.tsx)支持表格，跳过原始 HTML 和外部图片。日程保留服务端原文。工具参数和结果按需展开，计划进度原地更新。
+- 输入法选词期间按 Enter 不发送。执行期间可以停止本轮或预先编辑下一条消息。追问卡片支持选择、自由输入和跳过。普通输入框保留草稿。
+- 删除使用对话内的授权卡片。卡片显示预览，默认聚焦取消。普通聊天不能授权。操作结束后卡片保留结果，不能再次确认。
+- 有对话记录时，新对话操作先请求确认。收到 `clear` 成功回执后，页面清空会话记录和输入草稿。已保存日程仍可查询。
+
+## 9. 运行与验收
+
+在仓库根目录执行以下命令。
+
+```sh
+npm ci
+npm run lint
+npm test
+npm run build:web
+npm run server
+```
+
+在另一个终端运行 `npm run web` 启动网页，或运行 `npm start` 启动 CLI。详见[启动说明](README.md)。
+
+- [工作区测试](test/workspaces.test.ts) 检查依赖方向和会话入口。
+- [会话测试](test/session.test.ts) 检查顺序、终态、并发拒绝、补充信息、清空和一次性授权。
+- [流式测试](test/stream.test.ts) 与 [Ink 组件测试](test/ink.test.tsx) 检查终端交互。评测测试使用模拟模型和临时 SQLite。
+- `npm run eval:schedule -- --help` 和 `npm run eval:judge -- --dry-run` 可离线检查入口。正式评测会调用真实模型。
+
+## 10. 后续规划
+
+在不可信网络中部署前需要单独设计用户认证、来源限制、权限隔离和传输加密。当前不支持断线恢复、跨进程持久化对话或多客户端共享同一个会话。

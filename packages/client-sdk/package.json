@@ -1,0 +1,9 @@
+{
+  "name": "@schedule/client-sdk",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@schedule/protocol": "*"
+  },
+  "exports": "./src/index.ts"
+}

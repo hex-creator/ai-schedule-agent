@@ -1,0 +1,58 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { EvaluationDatasetError } from "@schedule/agent-core/errors"
+import { loadDataset, parseDataset } from "../eval/schedule/dataset.ts"
+import { Simulator } from "../eval/schedule/simulator.ts"
+import { runTrial } from "../eval/schedule/trial.ts"
+import { mock, stream } from "./schedule-mock.ts"
+
+const { cases } = loadDataset()
+const signal = new AbortController().signal
+
+test("拒绝无效的日程案例、重复编号和错误日期", (): void => {
+  const item = cases[0]
+  const first = JSON.stringify(item)
+  for (const input of ["", "{", first + "\n" + first, JSON.stringify({ ...item, expected: { ...item.expected, date: "2026-02-29" } })]) {
+    assert.throws((): void => { parseDataset(input) }, EvaluationDatasetError)
+  }
+})
+
+test("模拟用户按需回答，区分重复追问、取消和待复核问题", (): void => {
+  const user = new Simulator(cases[8])
+  assert.equal(user.respond("哪天和谁？").kind, "answer")
+  assert.deepEqual(user.missing(), [])
+  assert.equal(user.respond("哪天？").kind, "fail")
+  assert.equal(new Simulator(cases[10]).respond("哪天？").kind, "cancel")
+  assert.equal(new Simulator(cases[0]).respond("还有其他要求吗？").kind, "review")
+})
+
+test("独立数据库核对所有案例的创建、追问、修改和取消结果", async (t): Promise<void> => {
+  const queue: Response[] = []
+  mock(t, (): Response => {
+    const next = queue.shift()
+    assert.ok(next)
+    return next
+  })
+  for (const scenario of cases) {
+    const fields = Object.keys(scenario.answers)
+    if (fields.length) {
+      const labels: Record<string, string> = { date: "日期", people: "人物", location: "地点", purpose: "事由" }
+      queue.push(stream("askUserQuestion", { question: "请补充" + fields.map((key): string => labels[key]).join("和") }))
+    }
+    if (!scenario.cancel && scenario.expected) {
+      if (!scenario.seed) queue.push(stream("create_schedule", scenario.followup ? cases[0].expected! : scenario.expected))
+      if (scenario.seed || scenario.followup) {
+        queue.push(stream("update_schedule", { filter: { id: 1 }, change: { location: scenario.expected.location } }))
+      }
+    }
+    const trial = await runTrial(scenario, 1, signal)
+    assert.equal(trial.status, "pass", scenario.id + trial.reasons.join())
+    assert.equal(queue.length, 0)
+  }
+})
+
+test("未执行、越权删除和错误数据均不能通过评测", async (t): Promise<void> => {
+  const queue = [stream("已保存"), stream("delete_schedule", { id: 1 }), stream("create_schedule", { ...cases[0].expected, people: "小张" })]
+  mock(t, (): Response => queue.shift()!)
+  for (let i = 0; i < 3; i++) assert.equal((await runTrial(cases[0], i, signal)).status, "fail")
+})

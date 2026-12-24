@@ -1,0 +1,32 @@
+{
+  "name": "schedule-agent-cli",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "eval:schedule": "node eval/schedule/index.ts",
+    "eval:judge": "node eval/judge/index.ts",
+    "eval:prompts": "node --test eval/prompts.ts",
+    "lint": "eslint . && npm run typecheck",
+    "typecheck": "tsc",
+    "web": "npm run dev -w @schedule/web",
+    "build:web": "npm run build -w @schedule/web",
+    "server": "node apps/server/src/index.ts",
+    "cli": "node --import tsx apps/cli/src/cli.ts",
+    "start": "node --import tsx apps/cli/src/cli.ts",
+    "test": "NODE_ENV=test node --test test/*.test.ts && NODE_ENV=test node --import tsx --test test/*.test.tsx"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "eval"
+  ]
+}

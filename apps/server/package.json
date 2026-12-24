@@ -1,0 +1,15 @@
+{
+  "name": "@schedule/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@schedule/agent-core": "*",
+    "@schedule/protocol": "*",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.10",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}
