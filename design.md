@@ -88,7 +88,7 @@ flowchart LR
 | `turn.started` | 记录当前轮次和操作 |
 | `model.started`、`compaction.started` | 显示当前工作状态 |
 | `answer.delta`、`output.ended` | 追加文本，结束一次模型输出。后续仍可能执行工具 |
-| `answer.local` | 显示程序生成的完整回答，包括直接返回的工具结果 |
+| `answer.local` | 显示程序生成的完整回答，例如管道删除确认提示 |
 | `tool.started`、`tool.result` | 展示执行状态和结果。参数校验失败时也可能只有结果。callId 可关联模型调用 |
 | `plan.progress`、`plan.rejected` | 更新任务、重试和完成状态。仅显式开启计划调试时发送被拒参数 |
 | `context.usage` | 将 fraction 格式化为百分比 |
@@ -124,10 +124,14 @@ sequenceDiagram
     C->>S: answer(turnId, requestId, answer)
     S->>A: 返回用户补充
     A->>M: 发送配对的 tool_result
-    M-->>A: 日程工具调用
-    A->>A: 校验并保存
-    S-->>C: tool.result
-    S-->>C: answer.local
+    M-->>A: 一个或多个日程工具调用
+    loop 按顺序处理每项操作
+        A->>A: 校验参数并执行，重复写入复用结果
+        S-->>C: tool.result
+    end
+    A->>M: 发送本批全部配对的 tool_result
+    M-->>A: 继续调用工具或生成最终回答
+    S-->>C: answer.delta
     S->>S: 记录完整问答
     S-->>C: turn.completed
 ```
@@ -182,7 +186,7 @@ flowchart LR
 - [组件](apps/cli/src/panels.tsx) 分开绘制消息、编辑区、菜单和状态栏。使用终端备用屏幕，退出时恢复原画面。不接管鼠标。当前会话的界面记录留在内存中，退出或清空后不恢复。
 - [Markdown 排版](apps/cli/src/markdown.ts) 使用 marked 分词，按终端列宽换行。只绘制可见行。已完成消息按对象和宽度缓存。窄屏表格改成字段列表。缩放窗口后重新计算布局。
 - [编辑器](apps/cli/src/editor.ts) 按字素移动光标，使用 Ink 的 useCursor 按可见行号和显示列宽定位终端光标，方便输入法定位候选框。输入区最多显示 6 行。执行期间可以准备下一条消息，必须等当前轮和播放结束后手动发送。追问和授权保留原草稿。
-- 模型文本约每 18 毫秒播放一次，队列积压时每次显示多个字符。追问、授权和下一次工具执行前显示完前文。工具直接返回的本地回答一次显示。
+- 模型文本约每 18 毫秒播放一次，队列积压时每次显示多个字符。追问、授权和下一次工具执行前显示完前文。本地确认提示一次显示。
 - 授权菜单将取消和确认分为上下两行，默认选中取消。按钮文字由工具提供。交互窗口低于 32 列或 9 行时禁止确认。恢复后需要重新选择。授权仍由核心包校验。
 
 ### 键盘操作
